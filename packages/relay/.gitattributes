@@ -1,0 +1,6 @@
+wasm/*.wasm binary
+wasm/*.js linguist-generated=true
+wasm/*.d.ts linguist-generated=true
+dist/* linguist-generated=true
+dist/**/* linguist-generated=true
+test/fixtures/* linguist-generated=true

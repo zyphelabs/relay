@@ -1,0 +1,53 @@
+{
+  "name": "@zyphelabs/relay",
+  "version": "0.1.0",
+  "description": "Experimental lattice proxy re-encryption for browsers, workers and Node.js",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./packages/relay/dist/index.d.ts",
+      "import": "./packages/relay/dist/index.js"
+    },
+    "./worker": {
+      "types": "./packages/relay/dist/worker.d.ts",
+      "import": "./packages/relay/dist/worker.js"
+    }
+  },
+  "scripts": {
+    "build:wasm": "bash packages/relay/native/build.sh",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p packages/relay/tsconfig.json",
+    "test:browser": "node scripts/test-browser.mjs",
+    "test:interop": "bash scripts/check-interop.sh",
+    "build:js": "tsc -p packages/relay/tsconfig.build.json",
+    "bench:browser": "node scripts/test-browser.mjs --bench",
+    "build": "npm run build:wasm && npm run build:js",
+    "test:vault": "bash integrations/vault/test.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "playwright": "1.58.2",
+    "typescript": "^5.7.0",
+    "vite": "7.3.8",
+    "vitest": "4.1.12"
+  },
+  "main": "./packages/relay/dist/index.js",
+  "types": "./packages/relay/dist/index.d.ts",
+  "files": [
+    "packages/relay/dist",
+    "packages/relay/wasm",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY.md",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zyphelabs/relay.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

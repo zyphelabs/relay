@@ -1,0 +1,6 @@
+[toolchain]
+channel = "stable-2026-06-30"
+# Declared here so `rustup show` installs them: CI runners default to the
+# `minimal` profile, which ships neither, and both the pre-commit hook and the
+# fmt/clippy CI jobs need them.
+components = ["rustfmt", "clippy"]

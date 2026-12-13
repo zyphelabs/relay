@@ -1,0 +1,83 @@
+name: Relay
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linux:
+    name: native
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y binutils
+      - run: rustup show
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+      - run: cargo package --locked
+      - run: scripts/check-runtime.sh --container
+
+  wasm:
+    name: wasm and interoperability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/native
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: rm -rf packages/relay/dist && npm run build:js && npm run typecheck
+      - name: Verify committed JavaScript and declarations
+        run: |
+          git diff --exit-code -- packages/relay/dist
+          test -z "$(git ls-files --others --exclude-standard packages/relay/dist)"
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - name: Test shipped artifacts and installed package
+        env:
+          BROWSERS: chromium,firefox,webkit
+        run: npm test && npm run test:browser
+      - run: rustup show && rustup target add wasm32-unknown-unknown
+      - name: Install wasm-pack
+        run: cargo install --locked wasm-pack --version 0.13.1
+      - name: Rebuild WASM from pure-Rust zyphe-relay
+        run: rm -rf packages/relay/wasm && npm run build:wasm
+      - name: Verify rebuilt WASM, glue and declarations
+        run: |
+          git diff --exit-code -- packages/relay/wasm
+          test -z "$(git ls-files --others --exclude-standard packages/relay/wasm)"
+      - name: Test rebuilt artifacts
+        run: npm test && npm run test:browser
+      - name: Fresh native and WASM interoperability
+        run: npm run test:interop
+      - name: Pack distributable
+        run: npm pack
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: relay-npm
+          path: '*.tgz'
+
+  ci:
+    if: always()
+    needs: [linux, wasm]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all validation jobs
+        env:
+          NATIVE_RESULT: ${{ needs.linux.result }}
+          WASM_RESULT: ${{ needs.wasm.result }}
+        run: test "$NATIVE_RESULT" = success && test "$WASM_RESULT" = success

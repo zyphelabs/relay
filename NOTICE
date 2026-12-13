@@ -1,0 +1,17 @@
+zyphe-relay
+Copyright (c) 2026 Zyphe Labs. All rights reserved.
+
+This software is licensed under the GNU Affero General Public License,
+version 3 only (AGPL-3.0-only). See the LICENSE file.
+
+Commercial licenses are available for use that is not compatible with the
+AGPL. Contact sales@zyphe.com for more information.
+
+-------------------------------------------------------------------------------
+Third-party attribution
+-------------------------------------------------------------------------------
+The BGVrns + NOISE_FLOODING_HRA + BV Proxy Re-Encryption implementation in
+`src` (`zyphe-relay`) is derived in part from OpenFHE
+(https://github.com/openfheorg/openfhe-development), which is distributed
+under the BSD 2-Clause License. The OpenFHE copyright notices and license
+text are reproduced in `THIRD_PARTY.md`.
