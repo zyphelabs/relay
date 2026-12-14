@@ -1,0 +1,36 @@
+[package]
+versioned_files = [
+    "Cargo.toml",
+    { path = "Cargo.lock", dependency = "zyphe-relay" },
+    { path = "tests/consumer/Cargo.lock", dependency = "zyphe-relay" },
+    { path = "fuzz/Cargo.lock", dependency = "zyphe-relay" },
+]
+changelog = "CHANGELOG.md"
+
+[changesets]
+dir = ".changeset"
+
+[changes]
+ignore_conventional_commits = true
+
+[[workflows]]
+name = "prepare-release"
+
+[[workflows.steps]]
+type = "PrepareRelease"
+
+[[workflows]]
+name = "release"
+
+[[workflows.steps]]
+type = "Release"
+
+[[workflows]]
+name = "document-change"
+
+[[workflows.steps]]
+type = "CreateChangeFile"
+
+[github]
+owner = "zyphelabs"
+repo = "relay"
