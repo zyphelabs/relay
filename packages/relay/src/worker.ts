@@ -1,4 +1,4 @@
-import { RelayError } from "./errors.js";
+import { fromErrorData, RelayError } from "./errors.js";
 import type { AssociatedData, Envelope, Relay, RelayOptions } from "./index.js";
 
 type WorkerOptions = Pick<RelayOptions, "context" | "envelopeFormat">;
@@ -19,7 +19,7 @@ export class RelayWorker {
     this.worker.onmessage = ({ data: { id, result, error } }) => {
       const call = this.pending.get(id);
       this.pending.delete(id);
-      if (error) call?.reject(new RelayError(error));
+      if (error) call?.reject(fromErrorData(error));
       else call?.resolve(result);
     };
   }

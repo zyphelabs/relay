@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, cpSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import * as esbuild from 'esbuild';
 import { build, preview } from 'vite';
 import { chromium, devices, firefox, webkit } from 'playwright';
 
@@ -22,13 +23,33 @@ function testUsageExample() {
   console.log('PASS: README example using installed SDK');
 }
 
+// esbuild does not rewrite `new URL(..., import.meta.url)`, unlike Vite.
+async function testBundledNodeConsumer() {
+  writeFileSync(join(temp, 'bundled.js'), `
+    import { Relay } from '@zyphelabs/relay';
+    import wasmModule from '@zyphelabs/relay/relay_bg.wasm';
+    using relay = await Relay.init({ wasmModule });
+    if (!relay.generateKeyPair().publicKey.length) throw Error('keygen');
+    console.log('PASS: esbuild bundle for Node.js');
+  `);
+  const outfile = join(temp, 'bundle/out/consumer.mjs');
+  await esbuild.build({
+    entryPoints: [join(temp, 'bundled.js')], outfile, bundle: true, format: 'esm', platform: 'node',
+    target: 'node22', loader: { '.wasm': 'binary' }, logLevel: 'warning',
+  });
+  execFileSync(process.execPath, [outfile], { cwd: temp, stdio: 'inherit' });
+}
+
 let server, browser;
 try {
   const packJson = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', temp], { cwd: root, encoding: 'utf8' }));
   const packed = Array.isArray(packJson) ? packJson[0] : Object.values(packJson)[0];
   writeFileSync(join(temp, 'package.json'), JSON.stringify({ private: true, type: 'module', dependencies: { '@zyphelabs/relay': `file:${join(temp, packed.filename)}` } }));
   execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: temp, stdio: 'pipe' });
-  if (!benchmark) testUsageExample();
+  if (!benchmark) {
+    testUsageExample();
+    await testBundledNodeConsumer();
+  }
   writeFileSync(join(temp, 'index.html'), '<script type="module" src="/main.js"></script>');
   cpSync(join(root, 'scripts/browser-consumer.js'), join(temp, 'main.js'));
   await build({ root: temp, configFile: false, worker: { format: 'es' }, logLevel: 'warn' });

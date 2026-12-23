@@ -1,4 +1,4 @@
-import { RelayError } from "./errors.js";
+import { fromErrorData, RelayError } from "./errors.js";
 /** Browser-only, single-suite worker. Requests execute serially on one WASM context. */
 export class RelayWorker {
     worker = new Worker(new URL("./worker-runtime.js", import.meta.url), { type: "module" });
@@ -11,7 +11,7 @@ export class RelayWorker {
             const call = this.pending.get(id);
             this.pending.delete(id);
             if (error)
-                call?.reject(new RelayError(error));
+                call?.reject(fromErrorData(error));
             else
                 call?.resolve(result);
         };
