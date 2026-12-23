@@ -33,7 +33,11 @@ fn main() -> Result<(), PreCoreError> {
 }
 ```
 
-For a proxy storing the body separately, call `kem_re_encrypt` or `kem_re_encrypt_async` on the KEM bytes. The asynchronous API runs on a Tokio blocking pool with bounded admission. The Rust API also exposes `MultiSuiteEngine` for migration tests. Only suite 1 is supported for real data.
+For a proxy storing the body separately, call `kem_re_encrypt` or `kem_re_encrypt_async` on the KEM bytes. A proxy that serves many envelopes for one delegation can parse the rekey once with `load_rekey` and pass it to `kem_re_encrypt_with`.
+
+The `_async` methods run on a Tokio blocking pool. At most 32 operations run at once and 128 more wait. Further calls fail with `PreCoreError::Busy`. Waiting calls hold their input in memory, so set `max_concurrent_requests` and `max_queued_requests` in `PreEngineOptions` to fit the host. Synchronous users can drop Tokio with `default-features = false`.
+
+`decrypt` reports an unsupported header or suite as such. A wrong key, a damaged envelope and wrong associated data all return `PreCoreError::DecryptFailed`. The crate requires Rust 1.88. The Rust API also exposes `MultiSuiteEngine` for migration tests. Only suite 1 is supported for real data.
 
 ## JavaScript and TypeScript
 
@@ -69,7 +73,9 @@ try {
 - Supply associated data as a `Uint8Array` from trusted application state. Use `new Uint8Array()` to explicitly omit it. The envelope contains `{ kem, dem: { nonce, ciphertext } }` as binary arrays. Encode them separately for JSON.
 - `reEncrypt` returns a new KEM and shares the input DEM buffers. Treat them as immutable. `reEncryptKem(kem, rekey)` operates on the KEM alone.
 - `Relay.init({ context, envelopeFormat: 1 })` loads serialized public parameters and opts into older V1 writes. New keypairs carry a suite tag. Pass `{ tagged: false }` to generate untagged ZPRE keys.
-- Use `RelayWorker` from `@zyphelabs/relay/worker` to keep browser work off the main thread. Await `RelayWorker.init()` and each operation. Call `destroy()` to terminate the worker. Use ES module workers in Vite. Deploy the glue and WASM assets together. A custom `wasmModule` can be supplied on the first direct initialization in a JS realm.
+- Use `RelayWorker` from `@zyphelabs/relay/worker` to keep browser work off the main thread. Await `RelayWorker.init()` and each operation. Call `destroy()` to terminate the worker. Use ES module workers in Vite. Deploy the glue and WASM assets together. A custom `wasmModule` can be supplied on the first direct initialization in a JS realm. A different one on a later call throws `WasmInitError`.
+- Bundlers that do not rewrite `new URL(..., import.meta.url)`, such as esbuild, need the module passed explicitly. Import `@zyphelabs/relay/relay_bg.wasm` as bytes or a URL and pass it as `wasmModule`.
+- Failures throw `RelayError` or a subclass, also from `RelayWorker`. Arguments of the wrong type throw `TypeError`. `DecryptFailed` never states a reason.
 
 ## Protocol and limits
 

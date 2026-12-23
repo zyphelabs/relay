@@ -15,7 +15,7 @@ Fix decoding of malformed envelopes.
 
 Choose `patch`, `minor` or `major`. CI requires a changeset for changes to
 `src/` or the published Cargo manifest, excluding version bumps and development
-dependencies. Only changesets drive version bumps. The npm package is independent.
+dependencies. Only changesets drive version bumps. The npm package has its own version, see below.
 
 ## Release a version
 
@@ -29,6 +29,14 @@ dependencies. Only changesets drive version bumps. The npm package is independen
    revision. Already published versions are skipped. Pending changesets, unreleased
    notes and yanked versions block publication.
 
+## Release the npm package
+
+Set the new version in `package.json` with `npm version --no-git-tag-version <version>`
+and merge it. Then dispatch [Publish npm](workflows/publish-npm.yml) on `main`. It
+rejects a version that already exists, tests the committed artifacts and publishes
+through OIDC, which attaches a provenance statement. CI on `main` has already checked
+that the committed JavaScript and WASM match the sources.
+
 ## One-time setup
 
 - Grant the Zyphe release bot access to `zyphelabs/relay` with contents and pull
@@ -37,7 +45,8 @@ dependencies. Only changesets drive version bumps. The npm package is independen
   GitHub token requires permission to create PRs and may require manually
   triggering checks on the release branch.
 - Create the [GitHub environment](https://github.com/zyphelabs/relay/settings/environments)
-  `release` and restrict deployments to the `main` branch.
+  `release` and restrict deployments to the `main` branch. Both publishing workflows
+  use it. Without this restriction any branch with a modified workflow could publish.
 - For the initial 0.1.0 release, replace the Unreleased heading with
   `## 0.1.0 (YYYY-MM-DD)` using the release date. From that reviewed commit
   on main, run `cargo publish --locked --dry-run`, then `cargo publish --locked`
@@ -48,3 +57,8 @@ dependencies. Only changesets drive version bumps. The npm package is independen
   `zyphelabs`, repository `relay`, workflow `publish.yml` and environment `release`.
   Dispatch Publish on the same main revision to create the initial GitHub release
   and tag without uploading the crate again.
+- npm only accepts a trusted publisher for an existing package. Publish the first
+  version from a reviewed commit on `main` with `npm publish` and an interactive
+  login. Then add a [trusted publisher](https://docs.npmjs.com/trusted-publishers)
+  for repository `zyphelabs/relay`, workflow `publish-npm.yml` and environment
+  `release`, and disallow token publishing in the package settings.
