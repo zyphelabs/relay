@@ -80,7 +80,7 @@ fn v2_header_tampering_fails_decryption() {
     // Suite id changed: the DEM rejects it, even though the KEM opened.
     let forged = tamper(&v2, &set_suite(TEST_SUITE));
     assert!(multi.kem_decrypt(&forged.kem, &sk).is_ok());
-    assert!(matches!(hybrid_decrypt(&multi, &sk, &forged, aad), Err(PreCoreError::Dem(_))));
+    assert!(matches!(hybrid_decrypt(&multi, &sk, &forged, aad), Err(PreCoreError::DecryptFailed)));
     // A single-suite engine refuses the foreign suite id outright.
     assert!(matches!(
         hybrid_decrypt(&single, &sk, &forged, aad),
@@ -88,22 +88,28 @@ fn v2_header_tampering_fails_decryption() {
     ));
     // Format downgrade 2 -> 1.
     let downgraded = tamper(&v2, &|kem| kem[2] = 1);
-    assert!(matches!(hybrid_decrypt(&multi, &sk, &downgraded, aad), Err(PreCoreError::Dem(_))));
+    assert!(matches!(hybrid_decrypt(&multi, &sk, &downgraded, aad), Err(PreCoreError::DecryptFailed)));
     // Still detected after a hop.
     let rk = multi.rekey_gen(&sk, &pk_o).unwrap();
     let hop = HybridCiphertext { kem: multi.kem_re_encrypt(&v2.kem, &rk).unwrap(), dem: v2.dem.clone() };
     assert_eq!(hybrid_decrypt(&multi, &sk_o, &hop, aad).unwrap(), b"body");
     assert!(matches!(
         hybrid_decrypt(&multi, &sk_o, &tamper(&hop, &set_suite(TEST_SUITE)), aad),
-        Err(PreCoreError::Dem(_))
+        Err(PreCoreError::DecryptFailed)
     ));
-    assert!(matches!(hybrid_decrypt(&multi, &sk_o, &tamper(&hop, &|kem| kem[2] = 1), aad), Err(PreCoreError::Dem(_))));
+    assert!(matches!(
+        hybrid_decrypt(&multi, &sk_o, &tamper(&hop, &|kem| kem[2] = 1), aad),
+        Err(PreCoreError::DecryptFailed)
+    ));
 
     // Format upgrade 1 -> 2 on a v1 envelope.
     let v1_writer = single.clone().with_envelope_format(EnvelopeFormat::V1);
     let v1 = hybrid_encrypt(&v1_writer, &pk, b"body", aad).unwrap();
     assert_eq!(v1.kem[2], 1);
-    assert!(matches!(hybrid_decrypt(&multi, &sk, &tamper(&v1, &|kem| kem[2] = 2), aad), Err(PreCoreError::Dem(_))));
+    assert!(matches!(
+        hybrid_decrypt(&multi, &sk, &tamper(&v1, &|kem| kem[2] = 2), aad),
+        Err(PreCoreError::DecryptFailed)
+    ));
     // Characterization: a v1 envelope does not bind its suite id.
     assert_eq!(hybrid_decrypt(&multi, &sk, &tamper(&v1, &set_suite(TEST_SUITE)), aad).unwrap(), b"body");
     // Unsupported formats are rejected by the parser.

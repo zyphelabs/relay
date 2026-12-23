@@ -33,7 +33,7 @@ impl ContextHandle {
     }
 
     pub fn rekey(&self, sk: Vec<u8>, pk: &[u8]) -> Result<Uint8Array, Error> {
-        let rk = Zeroizing::new(self.engine.rekey_gen(&Zeroizing::new(sk), pk).map_err(error)?);
+        let rk = self.engine.rekey_gen(&Zeroizing::new(sk), pk).map_err(error)?;
         Ok(Uint8Array::from(rk.as_slice()))
     }
 

@@ -47,6 +47,10 @@ fn main() {
     bench("kem_re_encrypt_hop1", 10, || {
         black_box(ctx.kem_re_encrypt(&ct0, &rk_uo).expect("hop1"));
     });
+    let parsed = ctx.load_rekey(&rk_uo).expect("load_rekey");
+    bench("hop1_parsed_rekey", 10, || {
+        black_box(ctx.kem_re_encrypt_with(&ct0, &parsed).expect("hop1 parsed"));
+    });
     let ct1 = ctx.kem_re_encrypt(&ct0, &rk_uo).expect("ct1");
 
     bench("kem_re_encrypt_hop2", 10, || {

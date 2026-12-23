@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+mod admission;
 mod context;
 mod math;
 mod pack;
@@ -11,7 +12,7 @@ mod primitive_tests;
 mod sampling;
 mod scheme;
 mod serial;
-#[cfg(test)]
+#[cfg(all(test, feature = "async"))]
 mod suite_tests;
 #[cfg(feature = "wasm")]
 mod wasm;
@@ -28,7 +29,7 @@ pub mod suite;
 use context::PreContext;
 use params::SYSTEM_PARAMS;
 
-pub use engine::{PreEngine, PreEngineOptions};
+pub use engine::{PreEngine, PreEngineOptions, Rekey};
 pub use error::PreCoreError;
 pub use header::EnvelopeFormat;
 pub use hybrid::{HybridCiphertext, HybridEngine};

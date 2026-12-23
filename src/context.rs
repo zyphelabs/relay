@@ -5,7 +5,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::error::PreError;
 use crate::pack;
 use crate::params::{ContextParams, SYSTEM_PARAMS};
-use crate::scheme::BgvCryptoParameters;
+use crate::scheme::{BgvCryptoParameters, EvalKey};
 use crate::serial;
 
 /// Pure-Rust BGVrns / FIXEDMANUAL / NOISE_FLOODING_HRA / BV-keyswitch context.
@@ -103,13 +103,17 @@ impl PreContext {
         res
     }
 
+    /// Parse and validate a serialized re-encryption key.
+    pub fn load_eval_key(&self, eval_key: &[u8]) -> Result<EvalKey, PreError> {
+        serial::deserialize_eval_key(eval_key, &self.crypto)
+            .map_err(|e| PreError::ReEncrypt(format!("deserialize eval_key: {e}")))
+    }
+
     /// Perform one proxy re-encryption hop, applying `ModReduce` when `mod_reduce` is `true`.
-    pub fn kem_re_encrypt(&self, ct: &[u8], eval_key: &[u8], mod_reduce: bool) -> Result<Vec<u8>, PreError> {
+    pub fn kem_re_encrypt(&self, ct: &[u8], eval_key: &EvalKey, mod_reduce: bool) -> Result<Vec<u8>, PreError> {
         let ct_obj = serial::deserialize_ciphertext(ct, &self.crypto)
             .map_err(|e| PreError::ReEncrypt(format!("deserialize ct: {e}")))?;
-        let ek_obj = serial::deserialize_eval_key(eval_key, &self.crypto)
-            .map_err(|e| PreError::ReEncrypt(format!("deserialize eval_key: {e}")))?;
-        let ct_out = self.crypto.re_encrypt(&ct_obj, &ek_obj, mod_reduce)?;
+        let ct_out = self.crypto.re_encrypt(&ct_obj, eval_key, mod_reduce)?;
         serial::serialize_ciphertext(&ct_out, &self.crypto)
             .map_err(|e| PreError::ReEncrypt(format!("serialize re-encrypted ciphertext: {e}")))
     }
@@ -212,7 +216,7 @@ mod tests {
         let dek: [u8; 32] = core::array::from_fn(|i| i as u8);
         let ct_u = ctx.kem_encrypt(&dek, &pk_u).unwrap();
         let rk = ctx.rekey_gen(&sk_u, &pk_o).unwrap();
-        let ct_o = ctx.kem_re_encrypt(&ct_u, &rk, true).unwrap();
+        let ct_o = ctx.kem_re_encrypt(&ct_u, &ctx.load_eval_key(&rk).unwrap(), true).unwrap();
         assert_eq!(ctx.kem_decrypt(&ct_o, &sk_o).unwrap(), dek);
     }
 
@@ -226,8 +230,8 @@ mod tests {
         let ct_u = ctx.kem_encrypt(&dek, &pk_u).unwrap();
         let rk_uo = ctx.rekey_gen(&sk_u, &pk_o).unwrap();
         let rk_oe = ctx.rekey_gen(&sk_o, &pk_e).unwrap();
-        let ct_o = ctx.kem_re_encrypt(&ct_u, &rk_uo, true).unwrap();
-        let ct_e = ctx.kem_re_encrypt(&ct_o, &rk_oe, false).unwrap();
+        let ct_o = ctx.kem_re_encrypt(&ct_u, &ctx.load_eval_key(&rk_uo).unwrap(), true).unwrap();
+        let ct_e = ctx.kem_re_encrypt(&ct_o, &ctx.load_eval_key(&rk_oe).unwrap(), false).unwrap();
         assert_eq!(ctx.kem_decrypt(&ct_e, &sk_e).unwrap(), dek, "2-hop U->O->E must recover exact DEK");
     }
 

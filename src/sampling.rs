@@ -48,11 +48,15 @@ impl RngCore for ZeroizingRng {
     }
 }
 
+/// Fill `dest` from OS / WebCrypto entropy, reporting failure instead of panicking.
+pub fn fill_random(dest: &mut [u8]) -> Result<(), PreError> {
+    getrandom::getrandom(dest).map_err(|e| PreError::Entropy(e.to_string()))
+}
+
 /// Build a cryptographically secure `ZeroizingRng` seeded from OS / WebCrypto entropy.
 pub fn csprng() -> Result<ZeroizingRng, PreError> {
     let mut seed = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(seed.as_mut())
-        .map_err(|e| PreError::InvalidInput(format!("OS CSPRNG entropy failure: {e}")))?;
+    fill_random(seed.as_mut())?;
     Ok(ZeroizingRng::from_seed(*seed))
 }
 

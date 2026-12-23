@@ -1,4 +1,5 @@
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum PreCoreError {
     #[error(transparent)]
     Crypto(#[from] PreError),
@@ -6,8 +7,10 @@ pub enum PreCoreError {
     Dem(String),
     #[error("invalid key material")]
     InvalidKeyMaterial,
-    #[error("invalid DEK length: expected 32, got {0}")]
-    InvalidDekLength(usize),
+    /// The key, the encapsulation, the body or the associated data did not match.
+    /// Deliberately carries no detail about which one.
+    #[error("decryption failed")]
+    DecryptFailed,
     #[error("context version mismatch: expected {expected}, found {found}")]
     ContextVersionMismatch { expected: u32, found: u32 },
     #[error("unsupported hop count: blob already at {0} hops (max 2)")]
@@ -16,6 +19,9 @@ pub enum PreCoreError {
     MalformedBlob(String),
     #[error("max_concurrent_requests must be in 1..={max}, got {requested}")]
     InvalidConcurrency { requested: usize, max: usize },
+    /// Too many `_async` operations are already waiting. Shed load or retry later.
+    #[error("crypto queue is full")]
+    Busy,
     #[error("crypto engine unavailable: {0}")]
     Engine(String),
     #[error("unknown crypto suite {0}")]
@@ -31,7 +37,10 @@ pub enum PreCoreError {
 }
 /// Errors surfaced by the BGVrns PRE cryptographic layer.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum PreError {
+    #[error("OS entropy source failed: {0}")]
+    Entropy(String),
     #[error("context generation failed: {0}")]
     ContextGen(String),
     #[error("context load failed: {0}")]
