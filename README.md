@@ -69,12 +69,12 @@ try {
 }
 ```
 
-- Without explicit resource management syntax, call `relay.destroy()` in a `finally` block.
+- Without explicit resource management, call `relay.destroy()` in a `finally` block. `using` also needs `Symbol.dispose` at run time, which WebKit does not provide yet, so use `destroy()` in code that must run in Safari.
 - Supply associated data as a `Uint8Array` from trusted application state. Use `new Uint8Array()` to explicitly omit it. The envelope contains `{ kem, dem: { nonce, ciphertext } }` as binary arrays. Encode them separately for JSON.
 - `reEncrypt` returns a new KEM and shares the input DEM buffers. Treat them as immutable. `reEncryptKem(kem, rekey)` operates on the KEM alone.
 - `Relay.init({ context, envelopeFormat: 1 })` loads serialized public parameters and opts into older V1 writes. New keypairs carry a suite tag. Pass `{ tagged: false }` to generate untagged ZPRE keys.
 - Use `RelayWorker` from `@zyphelabs/relay/worker` to keep browser work off the main thread. Await `RelayWorker.init()` and each operation. Call `destroy()` to terminate the worker. Use ES module workers in Vite. Deploy the glue and WASM assets together. A custom `wasmModule` can be supplied on the first direct initialization in a JS realm. A different one on a later call throws `WasmInitError`.
-- Bundlers that do not rewrite `new URL(..., import.meta.url)`, such as esbuild, need the module passed explicitly. Import `@zyphelabs/relay/relay_bg.wasm` as bytes or a URL and pass it as `wasmModule`.
+- Bundlers that do not rewrite `new URL(..., import.meta.url)`, such as esbuild, need the module passed explicitly. Import `@zyphelabs/relay/relay_bg.wasm` as bytes or a URL and pass it as `wasmModule`. `RelayWorker` needs a bundler that does rewrite such URLs, like Vite.
 - Failures throw `RelayError` or a subclass, also from `RelayWorker`. Arguments of the wrong type throw `TypeError`. `DecryptFailed` never states a reason.
 
 ## Protocol and limits

@@ -2,6 +2,8 @@
 //! ciphertexts while writing new-suite ciphertexts during a migration.
 
 use std::collections::BTreeMap;
+#[cfg(feature = "async")]
+use std::future::Future;
 use std::sync::Arc;
 
 use zeroize::Zeroizing;
@@ -132,7 +134,7 @@ impl MultiSuiteEngine {
     }
 
     /// Decrypt with the engine named by the blob's header.
-    #[cfg(all(test, feature = "async"))]
+    #[cfg(test)]
     pub(crate) fn kem_decrypt(&self, blob: &[u8], sk: &[u8]) -> Result<[u8; 32], PreCoreError> {
         self.engine_for_blob(blob)?.kem_decrypt(blob, sk)
     }
@@ -145,19 +147,23 @@ impl MultiSuiteEngine {
 
     /// Async counterpart to [`MultiSuiteEngine::kem_encrypt`].
     #[cfg(feature = "async")]
-    pub async fn kem_encrypt_async(&self, dek: [u8; 32], pk: Vec<u8>) -> Result<Vec<u8>, PreCoreError> {
-        self.current_engine().kem_encrypt_async(dek, pk).await
+    pub fn kem_encrypt_async(
+        &self,
+        dek: [u8; 32],
+        pk: Vec<u8>,
+    ) -> impl Future<Output = Result<Vec<u8>, PreCoreError>> + Send + '_ {
+        self.current_engine().kem_encrypt_async(dek, pk)
     }
 
     /// Async counterpart to [`MultiSuiteEngine::kem_re_encrypt`].
     #[cfg(feature = "async")]
-    pub async fn kem_re_encrypt_async(
+    pub fn kem_re_encrypt_async(
         &self,
         blob: Vec<u8>,
         eval_key: impl Into<Zeroizing<Vec<u8>>>,
-    ) -> Result<Vec<u8>, PreCoreError> {
+    ) -> impl Future<Output = Result<Vec<u8>, PreCoreError>> + Send + '_ {
         let eval_key = eval_key.into();
-        self.engine_for_blob(&blob)?.kem_re_encrypt_async(blob, eval_key).await
+        async move { self.engine_for_blob(&blob)?.kem_re_encrypt_async(blob, eval_key).await }
     }
 
     /// Async counterpart to [`MultiSuiteEngine::kem_re_encrypt_with`].

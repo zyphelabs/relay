@@ -1,5 +1,5 @@
 import { DecryptFailed, RelayError, WasmInitError } from "./errors.js";
-import { assertEnvelopeFormat, DEFAULT_ENVELOPE_FORMAT } from "./header.js";
+import { assertEnvelopeFormat, DEFAULT_ENVELOPE_FORMAT, inspectEnvelope } from "./header.js";
 import { loadBindings } from "./wasm/loader.js";
 export { DecryptFailed, MalformedEnvelope, RelayError, WasmInitError } from "./errors.js";
 export { inspectKey } from "./keys.js";
@@ -45,6 +45,8 @@ export class Relay {
     /** New keys carry a suite tag by default. Use untagged keys for older ZPRE clients. */
     generateKeyPair({ tagged = true } = {}) {
         const engine = this.engine;
+        if (typeof tagged !== "boolean")
+            throw new TypeError("Expected a boolean");
         const [secretKey, publicKey] = guard(() => engine.keygen(tagged));
         return { secretKey, publicKey };
     }
@@ -67,6 +69,7 @@ export class Relay {
         const engine = this.engine;
         bytes(kem);
         bytes(rekey);
+        inspectEnvelope(kem);
         return guard(() => engine.reEncryptKem(kem, rekey));
     }
     /** Returns a new KEM and shares the original, unchanged DEM buffers. */

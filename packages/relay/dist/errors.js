@@ -1,10 +1,14 @@
 export class RelayError extends Error {
+    name = "RelayError";
 }
 export class WasmInitError extends RelayError {
+    name = "WasmInitError";
 }
 export class MalformedEnvelope extends RelayError {
+    name = "MalformedEnvelope";
 }
 export class DecryptFailed extends RelayError {
+    name = "DecryptFailed";
 }
 // Error classes do not survive postMessage. Names are literals: minifiers rename classes.
 const TRANSFERABLE = { WasmInitError, MalformedEnvelope, DecryptFailed, RelayError, TypeError };
@@ -16,6 +20,10 @@ export function toErrorData(error) {
     }
     return { name: "RelayError", message: "Relay worker operation failed" };
 }
-export function fromErrorData({ name, message }) {
-    return new TRANSFERABLE[name](message);
+/** Tolerates anything, for example from a cached older worker script. */
+export function fromErrorData(data) {
+    if (typeof data === "object" && data.name !== undefined && Object.hasOwn(TRANSFERABLE, data.name)) {
+        return new TRANSFERABLE[data.name](data.message);
+    }
+    return new RelayError("Relay worker operation failed");
 }

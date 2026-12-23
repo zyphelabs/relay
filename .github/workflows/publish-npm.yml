@@ -24,9 +24,19 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
       - run: rm -rf packages/relay/dist && npm run build:js && npm run typecheck
-      - run: git diff --exit-code -- packages/relay/dist
+      # The publish job starts from a fresh checkout, so an uncommitted file would be missing there.
+      - run: |
+          git diff --exit-code -- packages/relay/dist
+          test -z "$(git ls-files --others --exclude-standard packages/relay/dist)"
       - run: npm test
-      - run: npm publish --dry-run
+      - name: Reject a version that already exists
+        run: |
+          package="$(node -p "const p = require('./package.json'); p.name + '@' + p.version")"
+          if npm view "$package" version 2>/dev/null | grep -q .; then
+            echo "Already published: $package" >&2
+            exit 1
+          fi
+      - run: npm publish --dry-run --ignore-scripts
 
   publish:
     needs: verify

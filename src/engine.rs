@@ -1,5 +1,7 @@
 use crate::PreContext;
 use std::fmt;
+#[cfg(feature = "async")]
+use std::future::Future;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -87,6 +89,8 @@ pub struct PreEngine {
 
 impl PreEngine {
     pub const DEFAULT_MAX_CONCURRENT_REQUESTS: usize = 32;
+    /// With [`Self::DEFAULT_MAX_CONCURRENT_REQUESTS`] running, a full queue of
+    /// re-encryptions holds about 580 MB of input. Lower it on small hosts.
     pub const DEFAULT_MAX_QUEUED_REQUESTS: usize = 128;
 
     /// Load the pure-Rust BGVrns context from `context_bytes` for suite
@@ -227,14 +231,21 @@ impl PreEngine {
         Ok(if tagged { Zeroizing::new(keys::tag(suite, &rk)) } else { rk })
     }
 
-    /// Async counterpart to [`PreEngine::rekey_gen`].
+    /// Async counterpart to [`PreEngine::rekey_gen`]. `sk_from` is wiped on every
+    /// path, including a future that is never polled.
     #[cfg(feature = "async")]
-    pub async fn rekey_gen_async(&self, sk_from: Vec<u8>, pk_to: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, PreCoreError> {
-        // Wrap secret key in Zeroizing before awaiting so cancellation still wipes it.
-        let sk_from = Zeroizing::new(sk_from);
-        self.suite.ensure_usable()?;
-        let engine = self.clone();
-        self.admission.run(move || engine.rekey_gen(&sk_from, &pk_to)).await
+    pub fn rekey_gen_async(
+        &self,
+        sk_from: impl Into<Zeroizing<Vec<u8>>>,
+        pk_to: Vec<u8>,
+    ) -> impl Future<Output = Result<Zeroizing<Vec<u8>>, PreCoreError>> + Send + '_ {
+        // Not an `async fn`: its body would only wrap the secret at the first poll.
+        let sk_from = sk_from.into();
+        async move {
+            self.suite.ensure_usable()?;
+            let engine = self.clone();
+            self.admission.run(move || engine.rekey_gen(&sk_from, &pk_to)).await
+        }
     }
 
     /// Encrypt a 32-byte DEK under `pk`, returning a header-wrapped KEM blob (hop 0)
@@ -261,10 +272,12 @@ impl PreEngine {
 
     /// Async counterpart to [`PreEngine::kem_encrypt`].
     #[cfg(feature = "async")]
-    pub async fn kem_encrypt_async(&self, dek: [u8; 32], pk: Vec<u8>) -> Result<Vec<u8>, PreCoreError> {
-        // Wrap DEK in Zeroizing before awaiting so cancellation still wipes it.
-        let dek = Zeroizing::new(dek);
-        self.kem_encrypt_zeroizing_async(dek, pk).await
+    pub fn kem_encrypt_async(
+        &self,
+        dek: [u8; 32],
+        pk: Vec<u8>,
+    ) -> impl Future<Output = Result<Vec<u8>, PreCoreError>> + Send + '_ {
+        self.kem_encrypt_zeroizing_async(Zeroizing::new(dek), pk)
     }
 
     /// Re-encrypt a KEM blob with `eval_key` (one hop). ModReduce is applied
@@ -306,17 +319,19 @@ impl PreEngine {
     }
 
     /// Async counterpart to [`PreEngine::kem_re_encrypt`]. The rekey is wiped on
-    /// every path, including cancellation.
+    /// every path, including a future that is never polled.
     #[cfg(feature = "async")]
-    pub async fn kem_re_encrypt_async(
+    pub fn kem_re_encrypt_async(
         &self,
         blob: Vec<u8>,
         eval_key: impl Into<Zeroizing<Vec<u8>>>,
-    ) -> Result<Vec<u8>, PreCoreError> {
+    ) -> impl Future<Output = Result<Vec<u8>, PreCoreError>> + Send + '_ {
         let eval_key = eval_key.into();
-        self.suite.ensure_usable()?;
-        let engine = self.clone();
-        self.admission.run(move || engine.kem_re_encrypt(&blob, &eval_key)).await
+        async move {
+            self.suite.ensure_usable()?;
+            let engine = self.clone();
+            self.admission.run(move || engine.kem_re_encrypt(&blob, &eval_key)).await
+        }
     }
 
     /// Decrypt a KEM blob (at any hop depth) with `sk`, recovering the 32-byte DEK.
@@ -377,7 +392,6 @@ mod tests {
     #[cfg(feature = "async")]
     #[test]
     fn cancelled_async_calls_hold_admission_until_blocking_work_finishes() {
-        use std::future::Future;
         use std::pin::Pin;
         use std::task::{Context, Poll, Waker};
 
@@ -434,30 +448,68 @@ mod tests {
     #[cfg(feature = "async")]
     #[test]
     fn full_queue_sheds_load_and_cancelled_waiters_free_their_place() {
-        use std::future::Future;
         use std::task::{Context, Poll, Waker};
 
         let bytes = crate::generate_context_bytes().unwrap();
         let options =
             PreEngineOptions { max_concurrent_requests: 1, max_queued_requests: 1, ..PreEngineOptions::default() };
         let eng = PreEngine::load_with_options(&bytes, 1, options).unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
         runtime.block_on(async {
+            // Occupy the only blocking worker so `running` cannot finish early.
+            let blocker = tokio::task::spawn_blocking(move || release_rx.recv().unwrap());
             let mut cx = Context::from_waker(Waker::noop());
             let mut running = Box::pin(eng.keygen_async());
-            let mut waiting = Box::pin(eng.keygen_async());
             assert!(running.as_mut().poll(&mut cx).is_pending());
-            assert!(waiting.as_mut().poll(&mut cx).is_pending());
-            let refused = Box::pin(eng.keygen_async()).as_mut().poll(&mut cx);
-            assert!(matches!(refused, Poll::Ready(Err(PreCoreError::Busy))));
-            // The multi-megabyte inputs of a refused call are not retained either.
-            assert!(matches!(eng.kem_re_encrypt_async(vec![], vec![]).await, Err(PreCoreError::Busy)));
-            drop(waiting);
+            assert_eq!(eng.admission.available(), (0, 1));
+            for _ in 0..2 {
+                let mut waiting = Box::pin(eng.keygen_async());
+                assert!(waiting.as_mut().poll(&mut cx).is_pending());
+                let refused = Box::pin(eng.kem_re_encrypt_async(vec![], vec![])).as_mut().poll(&mut cx);
+                assert!(matches!(refused, Poll::Ready(Err(PreCoreError::Busy))));
+                // Cancelling the waiter lets the next iteration queue again.
+                drop(waiting);
+                assert_eq!(eng.admission.available(), (0, 1));
+            }
             let next = eng.keygen_async();
+            release_tx.send(()).unwrap();
+            blocker.await.unwrap();
             assert!(running.await.is_ok());
             assert!(next.await.is_ok());
         });
         assert_eq!(eng.admission.available(), (1, 2));
+    }
+
+    #[cfg(feature = "async")]
+    #[test]
+    fn secrets_are_wrapped_before_the_first_poll() {
+        use crate::hybrid::{hybrid_decrypt_async, hybrid_encrypt_async, HybridCiphertext};
+        use std::cell::Cell;
+
+        // Records when an argument moves into its wiping buffer.
+        struct Probe<'a>(&'a Cell<usize>);
+        impl From<Probe<'_>> for Zeroizing<Vec<u8>> {
+            fn from(probe: Probe<'_>) -> Self {
+                probe.0.set(probe.0.get() + 1);
+                Zeroizing::new(vec![1])
+            }
+        }
+        let eng = engine();
+        let multi =
+            crate::MultiSuiteEngine::load([(1, crate::generate_context_bytes().unwrap())], 1, Default::default())
+                .unwrap();
+        let body = crate::dem::DemCiphertext { nonce: [0; 24], ciphertext: vec![] };
+        let wrapped = Cell::new(0);
+        drop(eng.rekey_gen_async(Probe(&wrapped), vec![]));
+        drop(eng.kem_re_encrypt_async(vec![], Probe(&wrapped)));
+        drop(multi.kem_re_encrypt_async(vec![], Probe(&wrapped)));
+        drop(hybrid_encrypt_async(eng.clone(), vec![], Probe(&wrapped), vec![]));
+        drop(hybrid_decrypt_async(eng, Probe(&wrapped), HybridCiphertext { kem: vec![], dem: body }, vec![]));
+        assert_eq!(wrapped.get(), 5);
     }
 
     #[test]

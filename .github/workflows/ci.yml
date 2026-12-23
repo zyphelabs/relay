@@ -27,7 +27,7 @@ jobs:
       - run: cargo clippy --locked --all-features --all-targets -- -D warnings
       - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-      - run: cargo test --locked --no-default-features --lib
+      - run: cargo test --locked --no-default-features
       - name: Check the declared minimum Rust version
         run: |
           msrv="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')"

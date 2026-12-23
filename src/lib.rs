@@ -12,7 +12,7 @@ mod primitive_tests;
 mod sampling;
 mod scheme;
 mod serial;
-#[cfg(all(test, feature = "async"))]
+#[cfg(test)]
 mod suite_tests;
 #[cfg(feature = "wasm")]
 mod wasm;

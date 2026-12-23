@@ -1,10 +1,14 @@
 export declare class RelayError extends Error {
+    name: string;
 }
 export declare class WasmInitError extends RelayError {
+    name: string;
 }
 export declare class MalformedEnvelope extends RelayError {
+    name: string;
 }
 export declare class DecryptFailed extends RelayError {
+    name: string;
 }
 declare const TRANSFERABLE: {
     WasmInitError: typeof WasmInitError;
@@ -19,5 +23,6 @@ export interface ErrorData {
 }
 /** Describe an error for another realm. Unknown errors keep no detail. */
 export declare function toErrorData(error: unknown): ErrorData;
-export declare function fromErrorData({ name, message }: ErrorData): Error;
+/** Tolerates anything, for example from a cached older worker script. */
+export declare function fromErrorData(data: Partial<ErrorData> | string): Error;
 export {};

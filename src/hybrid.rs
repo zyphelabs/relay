@@ -1,4 +1,7 @@
 #[cfg(feature = "async")]
+use std::future::Future;
+
+#[cfg(feature = "async")]
 use crate::admission::Admission;
 use crate::dem::{dem_decrypt, dem_encrypt, DemCiphertext};
 use crate::engine::PreEngine;
@@ -81,17 +84,20 @@ pub fn hybrid_encrypt<E: HybridEngine>(
 ///
 /// Runs both KEM and DEM encryption on Tokio's blocking pool under the engine's
 /// admission control so large payloads never stall async worker threads. The
-/// ephemeral DEK and `plaintext` are wiped on every exit path.
+/// ephemeral DEK and `plaintext` are wiped on every exit path, including a future
+/// that is never polled.
 #[cfg(feature = "async")]
-pub async fn hybrid_encrypt_async<E: HybridEngine>(
+pub fn hybrid_encrypt_async<E: HybridEngine>(
     engine: E,
     pk: Vec<u8>,
-    plaintext: Vec<u8>,
+    plaintext: impl Into<Zeroizing<Vec<u8>>>,
     aad: Vec<u8>,
-) -> Result<HybridCiphertext, PreCoreError> {
-    let plaintext = Zeroizing::new(plaintext);
-    let admission = engine.admission().clone();
-    admission.run(move || hybrid_encrypt(&engine, &pk, &plaintext, &aad)).await
+) -> impl Future<Output = Result<HybridCiphertext, PreCoreError>> + Send {
+    let plaintext = plaintext.into();
+    async move {
+        let admission = engine.admission().clone();
+        admission.run(move || hybrid_encrypt(&engine, &pk, &plaintext, &aad)).await
+    }
 }
 
 /// Open a (possibly re-encrypted) HybridCiphertext with `sk`.
@@ -121,18 +127,24 @@ pub fn hybrid_decrypt<E: HybridEngine>(
 
 /// Async counterpart to [`hybrid_decrypt`].
 ///
-/// Wraps `sk` in `Zeroizing` prior to awaiting admission and executes both KEM
-/// and DEM decryption on Tokio's blocking pool.
+/// Executes both KEM and DEM decryption on Tokio's blocking pool. `sk` is wiped on
+/// every path, and so is the recovered plaintext when the caller cancels.
 #[cfg(feature = "async")]
-pub async fn hybrid_decrypt_async<E: HybridEngine>(
+pub fn hybrid_decrypt_async<E: HybridEngine>(
     engine: E,
-    sk: Vec<u8>,
+    sk: impl Into<Zeroizing<Vec<u8>>>,
     ct: HybridCiphertext,
     aad: Vec<u8>,
-) -> Result<Vec<u8>, PreCoreError> {
-    let sk = Zeroizing::new(sk);
-    let admission = engine.admission().clone();
-    admission.run(move || hybrid_decrypt(&engine, &sk, &ct, &aad)).await
+) -> impl Future<Output = Result<Vec<u8>, PreCoreError>> + Send {
+    let sk = sk.into();
+    async move {
+        let admission = engine.admission().clone();
+        // A cancelled call leaves its result to Tokio, which only drops it.
+        let mut body = admission
+            .run(move || hybrid_decrypt(&engine, &sk, &ct, &aad).map(Zeroizing::new))
+            .await?;
+        Ok(std::mem::take(&mut *body))
+    }
 }
 
 #[cfg(test)]

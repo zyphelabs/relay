@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, cpSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as esbuild from 'esbuild';
 import { build, preview } from 'vite';
 import { chromium, devices, firefox, webkit } from 'playwright';
@@ -24,20 +25,26 @@ function testUsageExample() {
 }
 
 // esbuild does not rewrite `new URL(..., import.meta.url)`, unlike Vite.
-async function testBundledNodeConsumer() {
+const browserBundle = join(temp, 'bundle/browser/consumer.js');
+async function testEsbuildBundles() {
   writeFileSync(join(temp, 'bundled.js'), `
     import { Relay } from '@zyphelabs/relay';
     import wasmModule from '@zyphelabs/relay/relay_bg.wasm';
-    using relay = await Relay.init({ wasmModule });
+    // WebKit has no Symbol.dispose, which a using declaration needs.
+    const relay = await Relay.init({ wasmModule });
     if (!relay.generateKeyPair().publicKey.length) throw Error('keygen');
-    console.log('PASS: esbuild bundle for Node.js');
+    relay.destroy();
+    globalThis.bundledRelay = 'PASS: esbuild bundle';
   `);
-  const outfile = join(temp, 'bundle/out/consumer.mjs');
-  await esbuild.build({
-    entryPoints: [join(temp, 'bundled.js')], outfile, bundle: true, format: 'esm', platform: 'node',
-    target: 'node22', loader: { '.wasm': 'binary' }, logLevel: 'warning',
-  });
-  execFileSync(process.execPath, [outfile], { cwd: temp, stdio: 'inherit' });
+  const nodeBundle = join(temp, 'bundle/node/consumer.mjs');
+  for (const [platform, outfile] of [['node', nodeBundle], ['browser', browserBundle]]) {
+    await esbuild.build({
+      entryPoints: [join(temp, 'bundled.js')], outfile, bundle: true, format: 'esm', platform,
+      target: 'es2022', loader: { '.wasm': 'binary' }, logLevel: 'warning',
+    });
+  }
+  const run = `await import(${JSON.stringify(pathToFileURL(nodeBundle).href)}); console.log(bundledRelay, 'for Node.js');`;
+  execFileSync(process.execPath, ['--input-type=module', '--eval', run], { cwd: temp, stdio: 'inherit' });
 }
 
 let server, browser;
@@ -48,7 +55,7 @@ try {
   execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: temp, stdio: 'pipe' });
   if (!benchmark) {
     testUsageExample();
-    await testBundledNodeConsumer();
+    await testEsbuildBundles();
   }
   writeFileSync(join(temp, 'index.html'), '<script type="module" src="/main.js"></script>');
   cpSync(join(root, 'scripts/browser-consumer.js'), join(temp, 'main.js'));
@@ -70,6 +77,9 @@ try {
         console.log(name, profile, await page.evaluate(() => window.benchRelay()));
       } else {
         console.log(name, await page.evaluate(() => window.testRelay()));
+        await page.addScriptTag({ path: browserBundle, type: 'module' });
+        await page.waitForFunction(() => window.bundledRelay);
+        console.log(name, await page.evaluate(() => window.bundledRelay));
       }
       await page.close();
     }
