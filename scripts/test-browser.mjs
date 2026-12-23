@@ -25,7 +25,8 @@ function testUsageExample() {
 }
 
 // esbuild does not rewrite `new URL(..., import.meta.url)`, unlike Vite.
-const browserBundle = join(temp, 'bundle/browser/consumer.js');
+// Vite copies public/ into the site, so the browsers load these bundles unchanged.
+const browserBundles = join(temp, 'public/esbuild');
 async function testEsbuildBundles() {
   writeFileSync(join(temp, 'bundled.js'), `
     import { Relay } from '@zyphelabs/relay';
@@ -36,14 +37,31 @@ async function testEsbuildBundles() {
     relay.destroy();
     globalThis.bundledRelay = 'PASS: esbuild bundle';
   `);
-  const nodeBundle = join(temp, 'bundle/node/consumer.mjs');
-  for (const [platform, outfile] of [['node', nodeBundle], ['browser', browserBundle]]) {
-    await esbuild.build({
-      entryPoints: [join(temp, 'bundled.js')], outfile, bundle: true, format: 'esm', platform,
-      target: 'es2022', loader: { '.wasm': 'binary' }, logLevel: 'warning',
-    });
-  }
-  const run = `await import(${JSON.stringify(pathToFileURL(nodeBundle).href)}); console.log(bundledRelay, 'for Node.js');`;
+  writeFileSync(join(temp, 'bundled-worker.js'), `
+    import { RelayWorker } from '@zyphelabs/relay/worker';
+    import wasmModule from '@zyphelabs/relay/relay_bg.wasm';
+    // Relative to the page, not to the worker script.
+    const url = 'esbuild/relay_bg.wasm';
+    for (const input of [wasmModule, url, new URL(url, location.href)]) {
+      const worker = new Worker('/esbuild/worker-runtime.js', { type: 'module' });
+      const relay = await RelayWorker.init({ worker, wasmModule: input });
+      if (!(await relay.generateKeyPair()).publicKey.length) throw Error('keygen');
+      relay.destroy();
+    }
+    globalThis.bundledWorker = 'PASS: esbuild worker bundle';
+  `);
+  const bundle = (platform, entryPoints, outdir) => esbuild.build({
+    entryPoints, outdir, bundle: true, format: 'esm', platform, absWorkingDir: temp,
+    target: 'es2022', loader: { '.wasm': 'binary' }, logLevel: 'warning',
+  });
+  await bundle('node', { bundled: './bundled.js' }, join(temp, 'bundle'));
+  await bundle('browser', {
+    bundled: './bundled.js',
+    'bundled-worker': './bundled-worker.js',
+    'worker-runtime': '@zyphelabs/relay/worker-runtime',
+  }, browserBundles);
+  cpSync(join(temp, 'node_modules/@zyphelabs/relay/packages/relay/wasm/relay_bg.wasm'), join(browserBundles, 'relay_bg.wasm'));
+  const run = `await import(${JSON.stringify(pathToFileURL(join(temp, 'bundle/bundled.js')).href)}); console.log(bundledRelay, 'for Node.js');`;
   execFileSync(process.execPath, ['--input-type=module', '--eval', run], { cwd: temp, stdio: 'inherit' });
 }
 
@@ -77,9 +95,11 @@ try {
         console.log(name, profile, await page.evaluate(() => window.benchRelay()));
       } else {
         console.log(name, await page.evaluate(() => window.testRelay()));
-        await page.addScriptTag({ path: browserBundle, type: 'module' });
-        await page.waitForFunction(() => window.bundledRelay);
-        console.log(name, await page.evaluate(() => window.bundledRelay));
+        for (const [script, result] of [['bundled', 'bundledRelay'], ['bundled-worker', 'bundledWorker']]) {
+          await page.addScriptTag({ url: `/esbuild/${script}.js`, type: 'module' });
+          await page.waitForFunction(key => window[key], result);
+          console.log(name, await page.evaluate(key => window[key], result));
+        }
       }
       await page.close();
     }

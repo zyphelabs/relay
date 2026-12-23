@@ -1,7 +1,13 @@
 import type { AssociatedData, Envelope, Relay, RelayOptions } from "./index.js";
-type WorkerOptions = Pick<RelayOptions, "context" | "envelopeFormat">;
+export interface RelayWorkerOptions extends RelayOptions {
+    /**
+     * A new worker running `@zyphelabs/relay/worker-runtime`, for bundlers that do not
+     * rewrite worker URLs. RelayWorker takes ownership and terminates it on destroy().
+     */
+    worker?: Worker;
+}
 type Calls = Pick<Relay, "generateKeyPair" | "generateReEncryptionKey" | "encrypt" | "decrypt" | "reEncryptKem"> & {
-    init(options: WorkerOptions): void;
+    init(options: RelayOptions): void;
 };
 export type Request = {
     [K in keyof Calls]: {
@@ -17,7 +23,7 @@ export declare class RelayWorker {
     private nextId;
     private closed;
     private constructor();
-    static init(options?: WorkerOptions): Promise<RelayWorker>;
+    static init({ worker, ...options }?: RelayWorkerOptions): Promise<RelayWorker>;
     private call;
     generateKeyPair(options?: {
         tagged?: boolean;

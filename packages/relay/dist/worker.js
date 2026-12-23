@@ -1,11 +1,12 @@
 import { fromErrorData, RelayError } from "./errors.js";
 /** Browser-only, single-suite worker. Requests execute serially on one WASM context. */
 export class RelayWorker {
-    worker = new Worker(new URL("./worker-runtime.js", import.meta.url), { type: "module" });
+    worker;
     pending = new Map();
     nextId = 0;
     closed = false;
-    constructor() {
+    constructor(worker) {
+        this.worker = worker;
         this.worker.onerror = this.worker.onmessageerror = () => this.destroy();
         this.worker.onmessage = ({ data: { id, result, error } }) => {
             const call = this.pending.get(id);
@@ -16,9 +17,16 @@ export class RelayWorker {
                 call?.resolve(result);
         };
     }
-    static async init(options = {}) {
-        const client = new RelayWorker();
+    static async init({ worker, ...options } = {}) {
+        // Keep this expression literal: Vite recognizes it and bundles the runtime.
+        const client = new RelayWorker(worker ?? new Worker(new URL("./worker-runtime.js", import.meta.url), { type: "module" }));
         try {
+            const { wasmModule } = options;
+            if (typeof wasmModule === "string" || wasmModule instanceof URL) {
+                // URL objects cannot be cloned, and the worker would resolve a relative URL
+                // against its own script. Request resolves it against the page.
+                options.wasmModule = new Request(wasmModule).url;
+            }
             await client.call("init", options);
             return client;
         }

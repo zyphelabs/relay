@@ -66,6 +66,16 @@ impl Relay {
         envelope.kem = self.kem_re_encrypt(&envelope.kem, rekey)?;
         Ok(envelope)
     }
+
+    /// [`Relay::re_encrypt`] with a rekey already parsed by [`PreEngine::load_rekey`].
+    pub fn re_encrypt_with(
+        &self,
+        mut envelope: HybridCiphertext,
+        rekey: &Rekey,
+    ) -> Result<HybridCiphertext, PreCoreError> {
+        envelope.kem = self.kem_re_encrypt_with(&envelope.kem, rekey)?;
+        Ok(envelope)
+    }
 }
 
 /// Exercise the private canonical codecs with arbitrary public test bytes.

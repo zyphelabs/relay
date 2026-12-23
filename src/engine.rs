@@ -300,6 +300,21 @@ impl PreEngine {
         Ok(Rekey { suite_id, key: Arc::new(key) })
     }
 
+    /// Async counterpart to [`PreEngine::load_rekey`]. `eval_key` is wiped on every
+    /// path, including a future that is never polled.
+    #[cfg(feature = "async")]
+    pub fn load_rekey_async(
+        &self,
+        eval_key: impl Into<Zeroizing<Vec<u8>>>,
+    ) -> impl Future<Output = Result<Rekey, PreCoreError>> + Send + '_ {
+        let eval_key = eval_key.into();
+        async move {
+            self.suite.ensure_usable()?;
+            let engine = self.clone();
+            self.admission.run(move || engine.load_rekey(&eval_key)).await
+        }
+    }
+
     /// [`PreEngine::kem_re_encrypt`] with an already parsed [`Rekey`].
     pub fn kem_re_encrypt_with(&self, blob: &[u8], rekey: &Rekey) -> Result<Vec<u8>, PreCoreError> {
         self.suite.ensure_usable()?;
@@ -505,11 +520,13 @@ mod tests {
         let body = crate::dem::DemCiphertext { nonce: [0; 24], ciphertext: vec![] };
         let wrapped = Cell::new(0);
         drop(eng.rekey_gen_async(Probe(&wrapped), vec![]));
+        drop(eng.load_rekey_async(Probe(&wrapped)));
+        drop(multi.load_rekey_async(Probe(&wrapped)));
         drop(eng.kem_re_encrypt_async(vec![], Probe(&wrapped)));
         drop(multi.kem_re_encrypt_async(vec![], Probe(&wrapped)));
         drop(hybrid_encrypt_async(eng.clone(), vec![], Probe(&wrapped), vec![]));
         drop(hybrid_decrypt_async(eng, Probe(&wrapped), HybridCiphertext { kem: vec![], dem: body }, vec![]));
-        assert_eq!(wrapped.get(), 5);
+        assert_eq!(wrapped.get(), 7);
     }
 
     #[test]

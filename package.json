@@ -16,6 +16,10 @@
       "types": "./packages/relay/dist/worker.d.ts",
       "import": "./packages/relay/dist/worker.js"
     },
+    "./worker-runtime": {
+      "types": "./packages/relay/dist/worker-runtime.d.ts",
+      "import": "./packages/relay/dist/worker-runtime.js"
+    },
     "./relay_bg.wasm": "./packages/relay/wasm/relay_bg.wasm"
   },
   "scripts": {

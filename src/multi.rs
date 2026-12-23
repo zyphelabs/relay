@@ -12,6 +12,7 @@ use crate::admission::Admission;
 use crate::engine::{PreEngine, PreEngineOptions, Rekey};
 use crate::error::PreCoreError;
 use crate::header::{self, EnvelopeFormat};
+use crate::keys::{self, SuiteKey};
 
 /// Holds one [`PreEngine`] per loaded suite and a designated *current* suite.
 ///
@@ -127,8 +128,25 @@ impl MultiSuiteEngine {
         self.engine_for_blob(blob)?.kem_re_encrypt(blob, eval_key)
     }
 
-    /// Re-encrypt one hop with a [`Rekey`] parsed by the [`MultiSuiteEngine::engine`]
-    /// of the blob's suite.
+    /// Parse a serialized rekey for [`MultiSuiteEngine::kem_re_encrypt_with`].
+    ///
+    /// A tagged rekey is loaded by the engine of the suite it names. An untagged one
+    /// is assumed to belong to the current suite, as in [`MultiSuiteEngine::rekey_gen`].
+    /// For an untagged rekey of another suite use [`MultiSuiteEngine::engine`].
+    pub fn load_rekey(&self, eval_key: &[u8]) -> Result<Rekey, PreCoreError> {
+        self.engine_for_rekey(eval_key)?.load_rekey(eval_key)
+    }
+
+    fn engine_for_rekey(&self, eval_key: &[u8]) -> Result<&PreEngine, PreCoreError> {
+        if keys::is_tagged(eval_key) {
+            self.engine(SuiteKey::parse(eval_key)?.suite_id)
+        } else {
+            Ok(self.current_engine())
+        }
+    }
+
+    /// Re-encrypt one hop with a parsed [`Rekey`] of the blob's suite.
+    /// Fails with [`PreCoreError::ContextVersionMismatch`] for another suite's rekey.
     pub fn kem_re_encrypt_with(&self, blob: &[u8], rekey: &Rekey) -> Result<Vec<u8>, PreCoreError> {
         self.engine_for_blob(blob)?.kem_re_encrypt_with(blob, rekey)
     }
@@ -164,6 +182,16 @@ impl MultiSuiteEngine {
     ) -> impl Future<Output = Result<Vec<u8>, PreCoreError>> + Send + '_ {
         let eval_key = eval_key.into();
         async move { self.engine_for_blob(&blob)?.kem_re_encrypt_async(blob, eval_key).await }
+    }
+
+    /// Async counterpart to [`MultiSuiteEngine::load_rekey`].
+    #[cfg(feature = "async")]
+    pub fn load_rekey_async(
+        &self,
+        eval_key: impl Into<Zeroizing<Vec<u8>>>,
+    ) -> impl Future<Output = Result<Rekey, PreCoreError>> + Send + '_ {
+        let eval_key = eval_key.into();
+        async move { self.engine_for_rekey(&eval_key)?.load_rekey_async(eval_key).await }
     }
 
     /// Async counterpart to [`MultiSuiteEngine::kem_re_encrypt_with`].
@@ -224,6 +252,43 @@ mod tests {
             assert!(multi.engine(id).unwrap().admission().shares_state_with(multi.admission()));
         }
         assert_eq!(multi.admission().available(), (3, 7));
+    }
+
+    #[test]
+    fn rekeys_load_in_the_suite_they_name() {
+        let bytes = crate::generate_context_bytes().unwrap();
+        let multi = MultiSuiteEngine::load(
+            [(1, &bytes), (1001, &bytes)],
+            1001,
+            options(&[(1, SuiteStatus::Active), (1001, SuiteStatus::Active)]),
+        )
+        .unwrap();
+        let old = multi.engine(1).unwrap();
+        let (sk_a, pk_a) = old.keygen_tagged().unwrap();
+        let (sk_b, pk_b) = old.keygen_tagged().unwrap();
+        let raw = old.rekey_gen(&sk_a, &pk_b).unwrap();
+        let blob = old.kem_encrypt(&[7; 32], &pk_a).unwrap();
+
+        let tagged = multi.load_rekey(&raw).unwrap();
+        assert_eq!(tagged.suite_id(), 1);
+        let hop = multi.kem_re_encrypt_with(&blob, &tagged).unwrap();
+        assert_eq!(multi.kem_decrypt(&hop, &sk_b).unwrap(), [7; 32]);
+
+        // Without its tag the rekey falls to the current suite and cannot touch the blob.
+        let untagged = multi.load_rekey(&raw[8..]).unwrap();
+        assert_eq!(untagged.suite_id(), 1001);
+        assert!(matches!(
+            multi.kem_re_encrypt_with(&blob, &untagged),
+            Err(PreCoreError::ContextVersionMismatch { expected: 1, found: 1001 })
+        ));
+        assert!(matches!(multi.load_rekey(&keys::tag(2, &raw[8..])), Err(PreCoreError::SuiteNotLoaded(2))));
+        assert!(matches!(multi.load_rekey(&pk_a), Err(PreCoreError::InvalidKeyMaterial)));
+
+        #[cfg(feature = "async")]
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            assert_eq!(multi.load_rekey_async(raw.clone()).await.unwrap().suite_id(), 1);
+            assert_eq!(old.load_rekey_async(raw.clone()).await.unwrap().suite_id(), 1);
+        });
     }
 
     #[test]

@@ -47,11 +47,12 @@ that the committed JavaScript and WASM match the sources.
 - Create the [GitHub environment](https://github.com/zyphelabs/relay/settings/environments)
   `release` and restrict deployments to the `main` branch. Both publishing workflows
   use it. Without this restriction any branch with a modified workflow could publish.
-- For the initial 0.1.0 release, replace the Unreleased heading with
-  `## 0.1.0 (YYYY-MM-DD)` using the release date. From that reviewed commit
-  on main, run `cargo publish --locked --dry-run`, then `cargo publish --locked`
-  with a short-lived local crates.io token authorized for new crates. Revoke it
-  after uploading. Do not store it in GitHub.
+- crates.io only accepts a trusted publisher for an existing crate, so the first
+  release, 0.2.0, needs a manual upload. Merge the `release` PR. Its Publish run
+  fails at the crates.io authentication step, which is expected. From the merge commit on main, run
+  `cargo publish --locked --dry-run`, then `cargo publish --locked` with a
+  short-lived local crates.io token authorized for new crates. Revoke it after
+  uploading. Do not store it in GitHub.
 - In [crate settings](https://crates.io/crates/zyphe-relay/settings), add a GitHub
   [Trusted Publisher](https://crates.io/docs/trusted-publishing) for owner
   `zyphelabs`, repository `relay`, workflow `publish.yml` and environment `release`.

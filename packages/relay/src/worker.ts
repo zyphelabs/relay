@@ -1,20 +1,25 @@
 import { fromErrorData, RelayError } from "./errors.js";
 import type { AssociatedData, Envelope, Relay, RelayOptions } from "./index.js";
 
-type WorkerOptions = Pick<RelayOptions, "context" | "envelopeFormat">;
+export interface RelayWorkerOptions extends RelayOptions {
+  /**
+   * A new worker running `@zyphelabs/relay/worker-runtime`, for bundlers that do not
+   * rewrite worker URLs. RelayWorker takes ownership and terminates it on destroy().
+   */
+  worker?: Worker;
+}
 type Calls = Pick<Relay, "generateKeyPair" | "generateReEncryptionKey" | "encrypt" | "decrypt" | "reEncryptKem"> & {
-  init(options: WorkerOptions): void;
+  init(options: RelayOptions): void;
 };
 export type Request = { [K in keyof Calls]: { id: number; method: K; args: Parameters<Calls[K]> } }[keyof Calls];
 
 /** Browser-only, single-suite worker. Requests execute serially on one WASM context. */
 export class RelayWorker {
-  private readonly worker = new Worker(new URL("./worker-runtime.js", import.meta.url), { type: "module" });
   private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   private nextId = 0;
   private closed = false;
 
-  private constructor() {
+  private constructor(private readonly worker: Worker) {
     this.worker.onerror = this.worker.onmessageerror = () => this.destroy();
     this.worker.onmessage = ({ data: { id, result, error } }) => {
       const call = this.pending.get(id);
@@ -24,9 +29,16 @@ export class RelayWorker {
     };
   }
 
-  static async init(options: WorkerOptions = {}) {
-    const client = new RelayWorker();
+  static async init({ worker, ...options }: RelayWorkerOptions = {}) {
+    // Keep this expression literal: Vite recognizes it and bundles the runtime.
+    const client = new RelayWorker(worker ?? new Worker(new URL("./worker-runtime.js", import.meta.url), { type: "module" }));
     try {
+      const { wasmModule } = options;
+      if (typeof wasmModule === "string" || wasmModule instanceof URL) {
+        // URL objects cannot be cloned, and the worker would resolve a relative URL
+        // against its own script. Request resolves it against the page.
+        options.wasmModule = new Request(wasmModule).url;
+      }
       await client.call("init", options);
       return client;
     } catch (error) {
