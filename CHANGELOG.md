@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — Unreleased
+## 0.1.0 (never published)
 
 - Extracted the fixed two-hop BGVrns engine and authenticated binary envelopes into a single Rust crate.
 - Added matching WebAssembly, TypeScript and browser worker APIs, including proxy transformations.

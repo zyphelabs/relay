@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Require a changeset for published code changes relative to a PR base."""
+import json
 import re
 import subprocess
 import sys
@@ -14,6 +15,13 @@ def manifest_without_release_metadata(text):
     data = tomllib.loads(text)
     data.get("package", {}).pop("version", None)
     data.pop("dev-dependencies", None)  # Not part of what users build against
+    return data
+
+
+def package_without_release_metadata(text):
+    data = json.loads(text)
+    for key in ("version", "devDependencies", "scripts"):
+        data.pop(key, None)
     return data
 
 
@@ -35,11 +43,13 @@ def check(base, head):
         if path.startswith(".changeset/") and path.endswith(".md") and path in existing:
             valid(git("show", f"{head}:{path}"))
             covered = True
-    required = any(path.startswith("src/") for path in changed)
-    if "Cargo.toml" in changed:
-        old = manifest_without_release_metadata(git("show", f"{ancestor}:Cargo.toml"))
-        new = manifest_without_release_metadata(git("show", f"{head}:Cargo.toml"))
-        required |= old != new
+    required = any(path.startswith(("src/", "packages/relay/src/")) for path in changed)
+    for manifest, strip in (
+        ("Cargo.toml", manifest_without_release_metadata),
+        ("package.json", package_without_release_metadata),
+    ):
+        if manifest in changed:
+            required |= strip(git("show", f"{ancestor}:{manifest}")) != strip(git("show", f"{head}:{manifest}"))
     if required and not covered:
         raise ValueError("Add a changeset: run `knope document-change` or see .github/RELEASING.md")
     print("Changeset coverage OK")

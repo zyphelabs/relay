@@ -17,6 +17,6 @@ wasm-pack build "$ROOT" \
     --target web \
     --out-dir "$OUT" \
     --out-name relay \
-    -- --locked --features wasm
+    -- --locked --no-default-features --features wasm
 rm -f "$OUT/.gitignore" "$OUT/package.json" "$OUT/LICENSE" "$OUT/README.md"
 printf 'Built pure-Rust WASM %s\n' "$OUT/relay_bg.wasm"

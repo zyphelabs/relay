@@ -78,7 +78,7 @@ fn v2_authenticates_suite_id_at_decryption_but_never_hop_count() {
         assert_eq!(hybrid_decrypt(&eng, &sk, &bad, aad).unwrap(), b"secret document");
     }
     // The format byte and the suite id are bound into the v2 DEM AAD (see
-    // tests/suites.rs for the case where the forged suite id is loaded).
+    // src/suite_tests.rs for the case where the forged suite id is loaded).
     let mut bad = ct.clone();
     bad.kem[2] = 1;
     assert!(hybrid_decrypt(&eng, &sk, &bad, aad).is_err());

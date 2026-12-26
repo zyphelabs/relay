@@ -1,9 +1,8 @@
-use crate::error::PreCoreError;
+use crate::{error::PreCoreError, sampling::fill_random};
 use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
 };
-use rand::{rngs::OsRng, RngCore};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DemCiphertext {
@@ -14,7 +13,7 @@ pub struct DemCiphertext {
 pub(crate) fn dem_encrypt(dek: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> Result<DemCiphertext, PreCoreError> {
     let cipher = XChaCha20Poly1305::new(dek.into());
     let mut nonce = [0u8; 24];
-    OsRng.fill_bytes(&mut nonce);
+    fill_random(&mut nonce)?;
     let ciphertext = cipher
         .encrypt(XNonce::from_slice(&nonce), Payload { msg: plaintext, aad })
         .map_err(|e| PreCoreError::Dem(e.to_string()))?;
@@ -25,7 +24,7 @@ pub(crate) fn dem_decrypt(dek: &[u8; 32], dem: &DemCiphertext, aad: &[u8]) -> Re
     let cipher = XChaCha20Poly1305::new(dek.into());
     cipher
         .decrypt(XNonce::from_slice(&dem.nonce), Payload { msg: &dem.ciphertext, aad })
-        .map_err(|e| PreCoreError::Dem(e.to_string()))
+        .map_err(|_| PreCoreError::DecryptFailed)
 }
 
 #[cfg(test)]

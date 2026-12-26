@@ -1,11 +1,14 @@
-use std::sync::Arc;
+#[cfg(feature = "async")]
+use std::future::Future;
 
+#[cfg(feature = "async")]
+use crate::admission::Admission;
 use crate::dem::{dem_decrypt, dem_encrypt, DemCiphertext};
-use crate::engine::{acquire_admission, PreEngine};
+use crate::engine::PreEngine;
 use crate::error::PreCoreError;
 use crate::header;
 use crate::multi::MultiSuiteEngine;
-use rand::{rngs::OsRng, RngCore};
+use crate::sampling::fill_random;
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +23,8 @@ mod sealed {
     pub trait Sealed {
         fn seal_dek(&self, dek: &[u8; 32], pk: &[u8]) -> Result<Vec<u8>, PreCoreError>;
         fn reader(&self, blob: &[u8]) -> Result<&PreEngine, PreCoreError>;
-        fn admission(&self) -> &Arc<tokio::sync::Semaphore>;
+        #[cfg(feature = "async")]
+        fn admission(&self) -> &Admission;
     }
 
     impl Sealed for PreEngine {
@@ -30,7 +34,8 @@ mod sealed {
         fn reader(&self, _: &[u8]) -> Result<&PreEngine, PreCoreError> {
             Ok(self)
         }
-        fn admission(&self) -> &Arc<tokio::sync::Semaphore> {
+        #[cfg(feature = "async")]
+        fn admission(&self) -> &Admission {
             PreEngine::admission(self)
         }
     }
@@ -42,7 +47,8 @@ mod sealed {
         fn reader(&self, blob: &[u8]) -> Result<&PreEngine, PreCoreError> {
             self.engine_for_blob(blob)
         }
-        fn admission(&self) -> &Arc<tokio::sync::Semaphore> {
+        #[cfg(feature = "async")]
+        fn admission(&self) -> &Admission {
             MultiSuiteEngine::admission(self)
         }
     }
@@ -67,7 +73,7 @@ pub fn hybrid_encrypt<E: HybridEngine>(
     aad: &[u8],
 ) -> Result<HybridCiphertext, PreCoreError> {
     let mut dek = Zeroizing::new([0u8; 32]);
-    OsRng.fill_bytes(dek.as_mut());
+    fill_random(dek.as_mut())?;
     let kem = engine.seal_dek(&dek, pk)?;
     let (h, _) = header::parse(&kem)?;
     let dem = dem_encrypt(&dek, plaintext, &header::dem_aad(&h, aad)?)?;
@@ -77,21 +83,21 @@ pub fn hybrid_encrypt<E: HybridEngine>(
 /// Async counterpart to [`hybrid_encrypt`].
 ///
 /// Runs both KEM and DEM encryption on Tokio's blocking pool under the engine's
-/// admission semaphore so large payloads never stall async worker threads, while
-/// keeping the ephemeral DEK inside `Zeroizing` on every exit path.
-pub async fn hybrid_encrypt_async<E: HybridEngine>(
+/// admission control so large payloads never stall async worker threads. The
+/// ephemeral DEK and `plaintext` are wiped on every exit path, including a future
+/// that is never polled.
+#[cfg(feature = "async")]
+pub fn hybrid_encrypt_async<E: HybridEngine>(
     engine: E,
     pk: Vec<u8>,
-    plaintext: Vec<u8>,
+    plaintext: impl Into<Zeroizing<Vec<u8>>>,
     aad: Vec<u8>,
-) -> Result<HybridCiphertext, PreCoreError> {
-    let permit = acquire_admission(engine.admission()).await?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        hybrid_encrypt(&engine, &pk, &plaintext, &aad)
-    })
-    .await
-    .map_err(|e| PreCoreError::Engine(format!("crypto task failed: {e}")))?
+) -> impl Future<Output = Result<HybridCiphertext, PreCoreError>> + Send {
+    let plaintext = plaintext.into();
+    async move {
+        let admission = engine.admission().clone();
+        admission.run(move || hybrid_encrypt(&engine, &pk, &plaintext, &aad)).await
+    }
 }
 
 /// Open a (possibly re-encrypted) HybridCiphertext with `sk`.
@@ -99,6 +105,10 @@ pub async fn hybrid_encrypt_async<E: HybridEngine>(
 /// Accepts envelope formats 1 and 2; for format 2 the header's format and suite
 /// id must match what the DEM was sealed with, or AEAD verification fails.
 /// The recovered DEK is held in `Zeroizing` so it is wiped on every path.
+///
+/// Problems with the public header (format, hop count, suite) are reported as
+/// such. Everything that depends on the key, the encapsulation, the body or `aad`
+/// fails with the same [`PreCoreError::DecryptFailed`].
 pub fn hybrid_decrypt<E: HybridEngine>(
     engine: &E,
     sk: &[u8],
@@ -107,28 +117,34 @@ pub fn hybrid_decrypt<E: HybridEngine>(
 ) -> Result<Vec<u8>, PreCoreError> {
     let (h, _) = header::parse(&ct.kem)?;
     let dem_aad = header::dem_aad(&h, aad)?;
-    let dek = engine.reader(&ct.kem)?.kem_decrypt_zeroizing(&ct.kem, sk)?;
+    let reader = engine.reader(&ct.kem)?;
+    reader.ensure_reads(&h)?;
+    let dek = reader
+        .kem_decrypt_zeroizing(&ct.kem, sk)
+        .map_err(|_| PreCoreError::DecryptFailed)?;
     dem_decrypt(&dek, &ct.dem, &dem_aad)
 }
 
 /// Async counterpart to [`hybrid_decrypt`].
 ///
-/// Wraps `sk` in `Zeroizing` prior to awaiting admission and executes both KEM
-/// and DEM decryption on Tokio's blocking pool.
-pub async fn hybrid_decrypt_async<E: HybridEngine>(
+/// Executes both KEM and DEM decryption on Tokio's blocking pool. `sk` is wiped on
+/// every path, and so is the recovered plaintext when the caller cancels.
+#[cfg(feature = "async")]
+pub fn hybrid_decrypt_async<E: HybridEngine>(
     engine: E,
-    sk: Vec<u8>,
+    sk: impl Into<Zeroizing<Vec<u8>>>,
     ct: HybridCiphertext,
     aad: Vec<u8>,
-) -> Result<Vec<u8>, PreCoreError> {
-    let sk = Zeroizing::new(sk);
-    let permit = acquire_admission(engine.admission()).await?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        hybrid_decrypt(&engine, &sk, &ct, &aad)
-    })
-    .await
-    .map_err(|e| PreCoreError::Engine(format!("crypto task failed: {e}")))?
+) -> impl Future<Output = Result<Vec<u8>, PreCoreError>> + Send {
+    let sk = sk.into();
+    async move {
+        let admission = engine.admission().clone();
+        // A cancelled call leaves its result to Tokio, which only drops it.
+        let mut body = admission
+            .run(move || hybrid_decrypt(&engine, &sk, &ct, &aad).map(Zeroizing::new))
+            .await?;
+        Ok(std::mem::take(&mut *body))
+    }
 }
 
 #[cfg(test)]
@@ -152,6 +168,32 @@ mod tests {
         let ct = hybrid_encrypt(&eng, &pk, b"x", b"record:42").unwrap();
         assert!(hybrid_decrypt(&eng, &sk, &ct, b"WRONG").is_err());
     }
+    #[test]
+    fn decryption_failures_are_indistinguishable() {
+        let eng = engine();
+        let (sk, pk) = eng.keygen_tagged().unwrap();
+        let (other_sk, _) = eng.keygen_tagged().unwrap();
+        let ct = hybrid_encrypt(&eng, &pk, b"body", b"aad").unwrap();
+        let edit = |f: &dyn Fn(&mut HybridCiphertext)| {
+            let mut bad = ct.clone();
+            f(&mut bad);
+            bad
+        };
+        for (name, sk, ct, aad) in [
+            ("aad", sk.as_slice(), ct.clone(), b"bad"),
+            ("wrong key", &other_sk, ct.clone(), b"aad"),
+            ("public key as secret", &pk, ct.clone(), b"aad"),
+            ("empty key", &[], ct.clone(), b"aad"),
+            ("truncated kem", &sk, edit(&|c| c.kem.truncate(100)), b"aad"),
+            ("non-canonical kem", &sk, edit(&|c| c.kem[16..19].fill(0xff)), b"aad"),
+            ("body", &sk, edit(&|c| c.dem.ciphertext[0] ^= 1), b"aad"),
+            ("empty body", &sk, edit(&|c| c.dem.ciphertext.clear()), b"aad"),
+        ] {
+            let error = hybrid_decrypt(&eng, sk, &ct, aad).unwrap_err();
+            assert!(matches!(error, PreCoreError::DecryptFailed), "{name}: {error:?}");
+        }
+    }
+    #[cfg(feature = "async")]
     #[test]
     fn hybrid_async_roundtrip() {
         let eng = engine();

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+mod admission;
 mod context;
 mod math;
 mod pack;
@@ -28,7 +29,7 @@ pub mod suite;
 use context::PreContext;
 use params::SYSTEM_PARAMS;
 
-pub use engine::{PreEngine, PreEngineOptions};
+pub use engine::{PreEngine, PreEngineOptions, Rekey};
 pub use error::PreCoreError;
 pub use header::EnvelopeFormat;
 pub use hybrid::{HybridCiphertext, HybridEngine};
@@ -63,6 +64,16 @@ impl Relay {
     /// A proxy cannot verify the authentication tag. Authorize the hop before calling.
     pub fn re_encrypt(&self, mut envelope: HybridCiphertext, rekey: &[u8]) -> Result<HybridCiphertext, PreCoreError> {
         envelope.kem = self.kem_re_encrypt(&envelope.kem, rekey)?;
+        Ok(envelope)
+    }
+
+    /// [`Relay::re_encrypt`] with a rekey already parsed by [`PreEngine::load_rekey`].
+    pub fn re_encrypt_with(
+        &self,
+        mut envelope: HybridCiphertext,
+        rekey: &Rekey,
+    ) -> Result<HybridCiphertext, PreCoreError> {
+        envelope.kem = self.kem_re_encrypt_with(&envelope.kem, rekey)?;
         Ok(envelope)
     }
 }

@@ -22,6 +22,11 @@ fn two_hop_user_org_employee_recovers_plaintext() {
     let kem_e = eng.kem_re_encrypt(&kem_o, &rk_oe).unwrap();
     let ct_for_e = zyphe_relay::hybrid::HybridCiphertext { kem: kem_e, dem: ct.dem.clone() };
     assert_eq!(hybrid_decrypt(&eng, &sk_e, &ct_for_e, aad).unwrap(), body); // employee reads
+
+    // The same path on whole envelopes, with rekeys parsed once.
+    let (rk_uo, rk_oe) = (eng.load_rekey(&rk_uo).unwrap(), eng.load_rekey(&rk_oe).unwrap());
+    let ct_for_e = eng.re_encrypt_with(eng.re_encrypt_with(ct, &rk_uo).unwrap(), &rk_oe).unwrap();
+    assert_eq!(eng.decrypt(&sk_e, &ct_for_e, aad).unwrap(), body);
 }
 
 #[test]

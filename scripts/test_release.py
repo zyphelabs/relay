@@ -37,6 +37,19 @@ class ChangesetTests(unittest.TestCase):
         with patch.object(check_changesets, 'git', side_effect=responses):
             check_changesets.check('base', 'head')
 
+    def test_sdk_changes_need_a_changeset(self):
+        old, new = '{"version": "0.1.0", "exports": {}}', '{"version": "0.1.0", "exports": {"./worker": {}}}'
+        for responses in [['base\n', 'packages/relay/src/index.ts\n', ''], ['base\n', 'package.json\n', '', old, new]]:
+            with self.subTest(responses=responses), patch.object(check_changesets, 'git', side_effect=responses):
+                with self.assertRaisesRegex(ValueError, 'Add a changeset'):
+                    check_changesets.check('base', 'head')
+
+    def test_npm_release_metadata_is_exempt(self):
+        old = '{"version": "0.1.0", "devDependencies": {"vite": "7.3.7"}}'
+        new = '{"version": "0.2.0", "devDependencies": {"vite": "7.3.8"}}'
+        with patch.object(check_changesets, 'git', side_effect=['base\n', 'package.json\n', '', old, new]):
+            check_changesets.check('base', 'head')
+
     def test_tests_and_docs_are_exempt(self):
         responses = ['base\n', 'tests/e2e.rs\nREADME.md\n', 'tests/e2e.rs\n']
         with patch.object(check_changesets, 'git', side_effect=responses):
@@ -89,6 +102,10 @@ class PublishTests(unittest.TestCase):
             pending.unlink()
             (root / 'Cargo.toml').write_text('[package]\nname = "zyphe-relay"\nversion = "0.4.0"')
             (root / 'CHANGELOG.md').write_text('## 0.4.0 (2026-09-22)\n')
+            (root / 'package.json').write_text('{"version": "0.3.1"}')
+            with self.assertRaisesRegex(ValueError, 'npm package is at 0.3.1'):
+                publish.plan(root)
+            (root / 'package.json').write_text('{"version": "0.4.0"}')
             self.assertEqual(publish.plan(root), ('zyphe-relay', '0.4.0'))
             for notes in ['## 0.3.1', '## 0.4.0 — Unreleased', '## 0.5.0\n\n## 0.4.0']:
                 (root / 'CHANGELOG.md').write_text(notes)

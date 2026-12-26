@@ -21,6 +21,9 @@ def plan(root=ROOT):
     heading = re.search(r"^## (.+)$", changelog, re.MULTILINE)
     if not heading or not re.fullmatch(re.escape(version) + r"(?: \(\d{4}-\d{2}-\d{2}\))?", heading[1]):
         raise ValueError(f"Missing release notes for {name} {version}")
+    npm = json.loads((root / "package.json").read_text())["version"]
+    if npm != version:
+        raise ValueError(f"The crate is at {version} but the npm package is at {npm}")
     return name, version
 
 

@@ -148,7 +148,7 @@ fn deserialize_poly(
             if coeff >= q {
                 vec.zeroize();
                 zeroize_towers(&mut towers);
-                return Err(PreError::Deserialize(format!("Non-canonical coefficient {coeff} >= modulus {q}")));
+                return Err(PreError::Deserialize("Non-canonical coefficient".into()));
             }
             vec.push(coeff);
         }

@@ -1,3 +1,4 @@
+import { toErrorData } from "./errors.js";
 import { Relay } from "./index.js";
 import type { Request } from "./worker.js";
 
@@ -33,8 +34,8 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
         return reply(body, body);
       }
     }
-  } catch {
-    self.postMessage({ id, error: "Relay worker operation failed" });
+  } catch (error) {
+    self.postMessage({ id, error: toErrorData(error) });
   } finally {
     if (data.method === "decrypt" || data.method === "generateReEncryptionKey") data.args[0].fill(0);
     if (data.method === "encrypt" || data.method === "reEncryptKem") data.args[1].fill(0);

@@ -4,6 +4,8 @@ versioned_files = [
     { path = "Cargo.lock", dependency = "zyphe-relay" },
     { path = "tests/consumer/Cargo.lock", dependency = "zyphe-relay" },
     { path = "fuzz/Cargo.lock", dependency = "zyphe-relay" },
+    "package.json",
+    "package-lock.json",
 ]
 changelog = "CHANGELOG.md"
 

@@ -109,11 +109,16 @@ pub fn parse(blob: &[u8]) -> Result<(KemHeader, &[u8]), PreCoreError> {
     Ok((h, &blob[HEADER_LEN..]))
 }
 
+/// [`next_hop`] with an owned copy of the inner ciphertext.
+pub fn prepare_hop(blob: &[u8], expected_ctx_ver: u32) -> Result<(Vec<u8>, KemHeader), PreCoreError> {
+    next_hop(blob, expected_ctx_ver).map(|(ct, h)| (ct.to_vec(), h))
+}
+
 /// Verify version, reject if already at MAX_HOPS, return (inner_ct, next_header) for a hop.
 ///
 /// The next header keeps the format version and suite id of `blob`. Nothing in
 /// the header is authenticated here: the proxy cannot verify any of it.
-pub fn prepare_hop(blob: &[u8], expected_ctx_ver: u32) -> Result<(Vec<u8>, KemHeader), PreCoreError> {
+pub fn next_hop(blob: &[u8], expected_ctx_ver: u32) -> Result<(&[u8], KemHeader), PreCoreError> {
     let (h, ct) = parse(blob)?;
     if h.context_version != expected_ctx_ver {
         return Err(PreCoreError::ContextVersionMismatch { expected: expected_ctx_ver, found: h.context_version });
@@ -121,7 +126,7 @@ pub fn prepare_hop(blob: &[u8], expected_ctx_ver: u32) -> Result<(Vec<u8>, KemHe
     if h.hop_count >= MAX_HOPS {
         return Err(PreCoreError::UnsupportedHopCount(h.hop_count));
     }
-    Ok((ct.to_vec(), KemHeader { hop_count: h.hop_count + 1, ..h }))
+    Ok((ct, KemHeader { hop_count: h.hop_count + 1, ..h }))
 }
 
 /// DEM AAD for an envelope with header `h` and caller AAD `aad`.

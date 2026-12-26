@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { DecryptFailed, inspectEnvelope, inspectKey, Relay, WasmInitError } from "../src/index.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  DecryptFailed, inspectEnvelope, inspectKey, MalformedEnvelope, Relay, RelayError, WasmInitError,
+} from "../src/index.js";
+import { fromErrorData, toErrorData } from "../src/errors.js";
 
 const options = { aad: Uint8Array.of(0, 255, 0x80) };
 const body = Uint8Array.of(1, 2, 0, 4);
@@ -53,5 +56,78 @@ describe("Relay", () => {
     relay.destroy();
     relay.destroy();
     expect(() => relay.generateKeyPair()).toThrow(/destroyed/);
+  });
+});
+
+describe("errors", () => {
+  it("reports WASM failures as RelayError and misuse as TypeError", async () => {
+    using relay = await Relay.init();
+    const { publicKey, secretKey } = relay.generateKeyPair();
+    const ct = relay.encrypt(publicKey, body, options);
+    const junk = new Uint8Array(9);
+    for (const fail of [
+      () => relay.encrypt(junk, body, options),
+      () => relay.generateReEncryptionKey(junk, publicKey),
+      () => relay.reEncryptKem(ct.kem, junk),
+    ]) {
+      expect(fail).toThrow(RelayError);
+    }
+    const text = "text" as unknown as Uint8Array;
+    expect(() => relay.decrypt(secretKey, ct, { aad: text })).toThrow(TypeError);
+    expect(() => relay.reEncryptKem(ct.kem, text)).toThrow(TypeError);
+    expect(() => relay.generateKeyPair({ tagged: "true" as unknown as boolean })).toThrow(TypeError);
+    expect(() => relay.reEncryptKem(junk, junk)).toThrow(MalformedEnvelope);
+  });
+
+  it("does not echo secret key material", async () => {
+    using relay = await Relay.init();
+    const { publicKey, secretKey } = relay.generateKeyPair({ tagged: false });
+    secretKey.fill(0xff, 8, 11); // first coefficient, above its modulus
+    let message = "";
+    try {
+      relay.generateReEncryptionKey(secretKey, publicKey);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("Non-canonical coefficient");
+    expect(message).not.toMatch(/\d/);
+  });
+
+  it("keeps the error type across a worker boundary without leaking unknown errors", () => {
+    for (const Type of [DecryptFailed, MalformedEnvelope, WasmInitError, RelayError, TypeError]) {
+      const copy = fromErrorData(structuredClone(toErrorData(new Type("reason"))));
+      expect(copy.constructor).toBe(Type);
+      expect(copy.message).toBe("reason");
+      expect(copy.name).toBe(Type.name);
+    }
+    // A cached older worker script posts a plain string.
+    for (const data of ["text", {}, { name: "toString" as "RelayError" }]) {
+      expect(fromErrorData(data).constructor).toBe(RelayError);
+    }
+    expect(toErrorData(new Error("internal detail"))).toEqual({
+      name: "RelayError", message: "Relay worker operation failed",
+    });
+  });
+
+  it("refuses a different wasmModule once initialized", async () => {
+    using first = await Relay.init();
+    await expect(Relay.init({ wasmModule: "https://relay.invalid/other.wasm" })).rejects.toThrow(WasmInitError);
+    expect(first.generateKeyPair().publicKey.length).toBeGreaterThan(0);
+    using again = await Relay.init();
+    expect(again).toBeInstanceOf(Relay);
+  });
+
+  it("compares wasmModule by value and lets another one follow a failed attempt", async () => {
+    vi.resetModules();
+    const { loadBindings } = await import("../src/wasm/loader.js");
+    const good = new URL("../wasm/relay_bg.wasm", import.meta.url);
+    const failing = loadBindings(new URL("missing.wasm", good));
+    const concurrent = loadBindings(good);
+    await expect(failing).rejects.toThrow("Unable to initialize");
+    await expect(concurrent).resolves.toBeDefined();
+    const same = new URL(good);
+    good.pathname = "/other.wasm";
+    await expect(loadBindings(same)).resolves.toBeDefined();
+    await expect(loadBindings(good)).rejects.toThrow("already initialized");
   });
 });

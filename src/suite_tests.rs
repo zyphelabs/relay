@@ -1,10 +1,13 @@
 //! Suite registry, envelope format 2 and multi-suite engine behaviour.
 
+#[cfg(feature = "async")]
+use crate::hybrid::{hybrid_decrypt_async, hybrid_encrypt_async};
 use crate::{
     generate_context_bytes, header,
-    hybrid::{hybrid_decrypt, hybrid_decrypt_async, hybrid_encrypt, hybrid_encrypt_async, HybridCiphertext},
+    hybrid::{hybrid_decrypt, hybrid_encrypt, HybridCiphertext},
     EnvelopeFormat, MultiSuiteEngine, PreCoreError, PreEngine, PreEngineOptions, SuiteRegistry, SuiteStatus,
 };
+
 const TEST_SUITE: u32 = 1001;
 
 fn options(entries: &[(u32, SuiteStatus)], format: EnvelopeFormat) -> PreEngineOptions {
@@ -42,8 +45,8 @@ fn default_v2_round_trip_at_zero_one_and_two_hops() {
     let dek = eng.kem_decrypt_zeroizing(&ct0.kem, &sk_u).unwrap();
     assert!(crate::dem::dem_decrypt(&dek, &ct0.dem, aad).is_err());
 
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    runtime.block_on(async {
+    #[cfg(feature = "async")]
+    tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
         let ct = hybrid_encrypt_async(eng.clone(), pk_u.clone(), body.to_vec(), aad.to_vec())
             .await
             .unwrap();
@@ -80,7 +83,7 @@ fn v2_header_tampering_fails_decryption() {
     // Suite id changed: the DEM rejects it, even though the KEM opened.
     let forged = tamper(&v2, &set_suite(TEST_SUITE));
     assert!(multi.kem_decrypt(&forged.kem, &sk).is_ok());
-    assert!(matches!(hybrid_decrypt(&multi, &sk, &forged, aad), Err(PreCoreError::Dem(_))));
+    assert!(matches!(hybrid_decrypt(&multi, &sk, &forged, aad), Err(PreCoreError::DecryptFailed)));
     // A single-suite engine refuses the foreign suite id outright.
     assert!(matches!(
         hybrid_decrypt(&single, &sk, &forged, aad),
@@ -88,22 +91,28 @@ fn v2_header_tampering_fails_decryption() {
     ));
     // Format downgrade 2 -> 1.
     let downgraded = tamper(&v2, &|kem| kem[2] = 1);
-    assert!(matches!(hybrid_decrypt(&multi, &sk, &downgraded, aad), Err(PreCoreError::Dem(_))));
+    assert!(matches!(hybrid_decrypt(&multi, &sk, &downgraded, aad), Err(PreCoreError::DecryptFailed)));
     // Still detected after a hop.
     let rk = multi.rekey_gen(&sk, &pk_o).unwrap();
     let hop = HybridCiphertext { kem: multi.kem_re_encrypt(&v2.kem, &rk).unwrap(), dem: v2.dem.clone() };
     assert_eq!(hybrid_decrypt(&multi, &sk_o, &hop, aad).unwrap(), b"body");
     assert!(matches!(
         hybrid_decrypt(&multi, &sk_o, &tamper(&hop, &set_suite(TEST_SUITE)), aad),
-        Err(PreCoreError::Dem(_))
+        Err(PreCoreError::DecryptFailed)
     ));
-    assert!(matches!(hybrid_decrypt(&multi, &sk_o, &tamper(&hop, &|kem| kem[2] = 1), aad), Err(PreCoreError::Dem(_))));
+    assert!(matches!(
+        hybrid_decrypt(&multi, &sk_o, &tamper(&hop, &|kem| kem[2] = 1), aad),
+        Err(PreCoreError::DecryptFailed)
+    ));
 
     // Format upgrade 1 -> 2 on a v1 envelope.
     let v1_writer = single.clone().with_envelope_format(EnvelopeFormat::V1);
     let v1 = hybrid_encrypt(&v1_writer, &pk, b"body", aad).unwrap();
     assert_eq!(v1.kem[2], 1);
-    assert!(matches!(hybrid_decrypt(&multi, &sk, &tamper(&v1, &|kem| kem[2] = 2), aad), Err(PreCoreError::Dem(_))));
+    assert!(matches!(
+        hybrid_decrypt(&multi, &sk, &tamper(&v1, &|kem| kem[2] = 2), aad),
+        Err(PreCoreError::DecryptFailed)
+    ));
     // Characterization: a v1 envelope does not bind its suite id.
     assert_eq!(hybrid_decrypt(&multi, &sk, &tamper(&v1, &set_suite(TEST_SUITE)), aad).unwrap(), b"body");
     // Unsupported formats are rejected by the parser.
@@ -143,9 +152,11 @@ fn suite_status_is_enforced() {
     let rk2 = ro.rekey_gen(&sk_o, &pk_e).unwrap();
     let hop = HybridCiphertext { kem: ro.kem_re_encrypt(&ct.kem, &rk).unwrap(), dem: ct.dem.clone() };
     assert_eq!(hybrid_decrypt(&ro, &sk_o, &hop, b"v:d").unwrap(), b"existing");
+    let hop2 = HybridCiphertext { kem: ro.kem_re_encrypt(&hop.kem, &rk2).unwrap(), dem: ct.dem.clone() };
+    assert_eq!(hybrid_decrypt(&ro, &sk_e, &hop2, b"v:d").unwrap(), b"existing");
 
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    runtime.block_on(async {
+    #[cfg(feature = "async")]
+    tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
         assert!(matches!(ro.kem_encrypt_async([1; 32], pk_u.clone()).await, Err(PreCoreError::SuiteDecryptOnly(1))));
         assert!(matches!(
             hybrid_encrypt_async(ro.clone(), pk_u.clone(), b"new".to_vec(), b"v:d".to_vec()).await,
@@ -213,8 +224,8 @@ fn migration_rehearsal_between_two_suites() {
     assert_eq!(hybrid_decrypt(&multi, &sk_u, &old, aad).unwrap(), b"legacy body");
     assert_eq!(hybrid_decrypt(&multi, &new_sk, &new, aad).unwrap(), b"legacy body");
     assert!(multi.kem_re_encrypt(&old.kem, &rk_old).is_ok());
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    runtime.block_on(async {
+    #[cfg(feature = "async")]
+    tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
         let ct = hybrid_encrypt_async(multi.clone(), new_pk.clone(), b"async".to_vec(), aad.to_vec())
             .await
             .unwrap();
@@ -260,6 +271,7 @@ fn tagged_keys_are_checked_by_every_engine_path() {
     let rk = old.rekey_gen(&other_sk, &other_pk).unwrap();
     assert_eq!(SuiteKey::parse(&rk).unwrap().kind, KeyKind::Rekey);
     assert!(multi.kem_re_encrypt(&ct, &rk).is_err());
+    #[cfg(feature = "async")]
     tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
         assert!(current.rekey_gen_async(sk.to_vec(), other_pk).await.is_err());
         let rk = current.rekey_gen_async(sk.to_vec(), pk).await.unwrap();

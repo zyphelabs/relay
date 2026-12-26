@@ -1,0 +1,61 @@
+name: Publish npm
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6
+        with:
+          node-version: '24'
+      # Rejects pending changesets, missing notes and a version that differs from the crate.
+      - run: python3 scripts/publish.py
+      - run: npm ci --ignore-scripts
+      - run: rm -rf packages/relay/dist && npm run build:js && npm run typecheck
+      # The publish job starts from a fresh checkout, so an uncommitted file would be missing there.
+      - run: |
+          git diff --exit-code -- packages/relay/dist
+          test -z "$(git ls-files --others --exclude-standard packages/relay/dist)"
+      - run: npm test
+      - name: Reject a version that already exists
+        run: |
+          package="$(node -p "const p = require('./package.json'); p.name + '@' + p.version")"
+          if npm view "$package" version 2>/dev/null | grep -q .; then
+            echo "Already published: $package" >&2
+            exit 1
+          fi
+      - run: npm publish --dry-run --ignore-scripts
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      # Trusted publishing needs npm 11.5.1 or later, bundled with Node 24.
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      # No dependencies are installed next to the OIDC permission.
+      - run: npm publish --ignore-scripts --provenance --access public

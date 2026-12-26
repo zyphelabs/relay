@@ -4,6 +4,9 @@
   "description": "Experimental lattice proxy re-encryption for browsers, workers and Node.js",
   "license": "AGPL-3.0-only",
   "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
   "exports": {
     ".": {
       "types": "./packages/relay/dist/index.d.ts",
@@ -12,7 +15,12 @@
     "./worker": {
       "types": "./packages/relay/dist/worker.d.ts",
       "import": "./packages/relay/dist/worker.js"
-    }
+    },
+    "./worker-runtime": {
+      "types": "./packages/relay/dist/worker-runtime.d.ts",
+      "import": "./packages/relay/dist/worker-runtime.js"
+    },
+    "./relay_bg.wasm": "./packages/relay/wasm/relay_bg.wasm"
   },
   "scripts": {
     "build:wasm": "bash packages/relay/native/build.sh",
@@ -27,6 +35,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "esbuild": "0.28.1",
     "playwright": "1.58.2",
     "typescript": "^5.7.0",
     "vite": "7.3.8",

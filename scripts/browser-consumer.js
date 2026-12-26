@@ -1,4 +1,4 @@
-import { Relay, inspectEnvelope } from "@zyphelabs/relay";
+import { DecryptFailed, Relay, inspectEnvelope } from "@zyphelabs/relay";
 import { RelayWorker } from "@zyphelabs/relay/worker";
 
 window.testRelay = async () => {
@@ -19,7 +19,8 @@ window.testRelay = async () => {
     const fresh = await worker.encrypt(a.publicKey, body, options);
     if (relay.decrypt(a.secretKey, fresh, options).toString() !== "0,42,255") throw Error("worker mutated input");
     await worker.decrypt(a.secretKey, fresh, { aad: new Uint8Array() }).then(
-      () => { throw Error("wrong AAD accepted"); }, () => {}
+      () => { throw Error("wrong AAD accepted"); },
+      error => { if (!(error instanceof DecryptFailed)) throw Error("worker lost the error type"); }
     );
     worker.destroy();
     await worker.generateKeyPair().then(() => { throw Error("worker still active"); }, () => {});
