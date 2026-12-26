@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6
         with:
           node-version: '24'
+      # Rejects pending changesets, missing notes and a version that differs from the crate.
+      - run: python3 scripts/publish.py
       - run: npm ci --ignore-scripts
       - run: rm -rf packages/relay/dist && npm run build:js && npm run typecheck
       # The publish job starts from a fresh checkout, so an uncommitted file would be missing there.

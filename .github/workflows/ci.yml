@@ -1,6 +1,8 @@
 name: Relay
 on:
+  # Branches are covered by pull_request. A second run would report its own `ci` status.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -76,7 +78,17 @@ jobs:
         run: |
           git diff --exit-code -- packages/relay/dist
           test -z "$(git ls-files --others --exclude-standard packages/relay/dist)"
-      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npx playwright install chromium firefox webkit
+      # A slow Ubuntu mirror once used up the whole job. A second attempt keeps finished downloads.
+      # Root runs the timeout because it could not stop apt otherwise.
+      - name: Install browser system libraries
+        timeout-minutes: 11
+        run: |
+          install_deps() {
+            sudo timeout --kill-after=30s 5m env "PATH=$PATH" \
+              node_modules/.bin/playwright install-deps chromium firefox webkit
+          }
+          install_deps || { sudo dpkg --configure -a && install_deps; }
       - name: Test shipped artifacts and installed package
         env:
           BROWSERS: chromium,firefox,webkit
@@ -156,5 +168,6 @@ jobs:
           body: |
             Prepared by Knope from the pending changesets.
 
-            Review the Cargo version and the changelog.
+            Review the version, shared by the crate and the npm package, and the changelog.
             Merging this PR publishes the crate and creates its GitHub release.
+            Then dispatch Publish npm on main.

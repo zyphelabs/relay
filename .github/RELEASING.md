@@ -14,14 +14,18 @@ Fix decoding of malformed envelopes.
 ```
 
 Choose `patch`, `minor` or `major`. CI requires a changeset for changes to
-`src/` or the published Cargo manifest, excluding version bumps and development
-dependencies. Only changesets drive version bumps. The npm package has its own version, see below.
+`src/`, `packages/relay/src/` or the published parts of `Cargo.toml` and
+`package.json`. Version bumps and development dependencies are exempt. Only
+changesets drive version bumps.
+
+The crate and the npm package share one version and one changelog. A breaking
+change in either raises both. Never edit the version by hand.
 
 ## Release a version
 
 1. Merge changes into `main`. After native and WASM checks pass, [CI](workflows/ci.yml)
    runs `knope prepare-release` when changesets are pending. It opens or updates the
-   `release` PR with the changelog, Cargo.toml, all three Cargo lockfiles and rebuilt WASM artifacts.
+   `release` PR with the changelog, both manifests, their lockfiles and rebuilt WASM artifacts.
 2. Review the version and notes. Merging that PR triggers [Publish](workflows/publish.yml)
    on the merge commit. It tests the crate, publishes via OIDC, then runs
    `knope release` to create the GitHub release and tag. Do not push a tag manually.
@@ -31,11 +35,11 @@ dependencies. Only changesets drive version bumps. The npm package has its own v
 
 ## Release the npm package
 
-Set the new version in `package.json` with `npm version --no-git-tag-version <version>`
-and merge it. Then dispatch [Publish npm](workflows/publish-npm.yml) on `main`. It
-rejects a version that already exists, tests the committed artifacts and publishes
-through OIDC, which attaches a provenance statement. CI on `main` has already checked
-that the committed JavaScript and WASM match the sources.
+After the crate is released, dispatch [Publish npm](workflows/publish-npm.yml) on
+`main` at the same revision. The `release` PR has already set the version. The
+workflow rejects a version that already exists or differs from the crate, tests the
+committed artifacts and publishes through OIDC, which attaches a provenance statement.
+CI on `main` has already checked that the committed JavaScript and WASM match the sources.
 
 ## One-time setup
 
@@ -59,7 +63,7 @@ that the committed JavaScript and WASM match the sources.
   Dispatch Publish on the same main revision to create the initial GitHub release
   and tag without uploading the crate again.
 - npm only accepts a trusted publisher for an existing package. Publish the first
-  version from a reviewed commit on `main` with `npm publish` and an interactive
-  login. Then add a [trusted publisher](https://docs.npmjs.com/trusted-publishers)
+  version, 0.2.0, from the merge commit of the `release` PR with `npm publish` and
+  an interactive login. Then add a [trusted publisher](https://docs.npmjs.com/trusted-publishers)
   for repository `zyphelabs/relay`, workflow `publish-npm.yml` and environment
   `release`, and disallow token publishing in the package settings.
